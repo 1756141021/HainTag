@@ -12,7 +12,7 @@ if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
-from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QRect, QSize, Qt, QTimer, QPropertyAnimation, pyqtProperty
+from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QPropertyAnimation, pyqtProperty
 from PyQt6.QtGui import QAction, QColor, QCursor, QGuiApplication, QIcon, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -31,7 +31,6 @@ from PyQt6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollBar,
-    QSlider,
     QTextEdit,
     QSplitter,
     QVBoxLayout,
@@ -45,6 +44,7 @@ from .app_paths import app_data_dir
 from .error_reporting import report_error, safe_context_from_settings
 from .file_filters import config_filter, image_filter, json_filter, ttf_filter
 from .font_loader import build_body_font
+from .icons import paint_rounded_surface, pin_icon, rounded_rect_path, to_qcolor
 from .theme import _fs, current_palette
 from .i18n import Translator
 from .logic import build_messages, estimate_messages_tokens, normalize_api_base_url, validate_examples
@@ -84,11 +84,16 @@ from .ui_tokens import (
     SAVE_DEBOUNCE_MS,
     SETTINGS_ANIM_DURATION,
     TITLEBAR_HEIGHT,
+    WB_INSET,
     WINDOW_EDGE_GAP,
     WINDOW_SURFACE_MARGIN,
     WINDOW_VISIBLE_RESIZE_BAND,
+    RAD_MD,
+    RAD_SM,
     _dp,
+    _rad,
 )
+from .widgets.common import HoverPillButton, RoundHandleSlider, RoundedPanel
 from .widgets.dock import DockPanel
 from .widgets.example_widget import ExampleWidget
 from .widgets.floating_tray import FloatingTrayWidget
@@ -182,7 +187,62 @@ def _resolve_tag_dictionary_csv() -> Path | None:
 
 
 class WindowSurface(QWidget):
-    pass
+    """Window shell surface: fill + 1px border + rounded corners are
+    self-painted with antialiasing — QSS border-radius corners are not.
+    On the macOS expanded-client-area path the NATIVE window mask rounds the
+    corners, so set_plain(True) switches to a plain square fill."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._plain = False
+
+    def set_plain(self, plain: bool) -> None:
+        self._plain = bool(plain)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        pal = current_palette()
+        painter = QPainter(self)
+        if self._plain:
+            painter.fillRect(self.rect(), to_qcolor(pal['bg']))
+        else:
+            paint_rounded_surface(painter, self.rect(), _rad(RAD_MD),
+                                  bg=pal['bg'], border=pal['line'])
+        painter.end()
+
+
+class _TitleBarSurface(QWidget):
+    """Custom title bar strip: fill with rounded TOP corners self-painted
+    (they form the window's visible top corners on the frameless path).
+    The fill spans the whole rect, so the separator below it has to be drawn
+    here too — a QSS border-bottom would land under the fill."""
+
+    def paintEvent(self, event) -> None:
+        pal = current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(to_qcolor(pal['bg_titlebar']))
+        painter.drawPath(rounded_rect_path(
+            QRectF(self.rect()), float(_rad(RAD_MD)), top_only=True))
+        painter.fillRect(QRectF(0.0, self.height() - 1.0, float(self.width()), 1.0),
+                         to_qcolor(pal['line']))
+        painter.end()
+
+
+class _ContentHostSurface(QWidget):
+    """Content area under the title bar: fill with rounded BOTTOM corners
+    self-painted (they form the window's visible bottom corners)."""
+
+    def paintEvent(self, event) -> None:
+        pal = current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(to_qcolor(pal['bg_content']))
+        painter.drawPath(rounded_rect_path(
+            QRectF(self.rect()), float(_rad(RAD_MD)), bottom_only=True))
+        painter.end()
 
 
 class SummaryDialog(QDialog):
@@ -284,9 +344,20 @@ class MainWindow(QWidget):
         self._settings_anim.finished.connect(self._finish_settings_animation)
 
         self.setObjectName('AppWindow')
-        # macOS: keep the native title bar so traffic lights / native resize / tiling work.
-        # Plan B fallback for v1 — the transparent-titlebar route is deferred to a later PR.
-        if sys.platform == 'darwin':
+        # macOS: Qt 6.9+ expanded client area — content extends under the native
+        # titlebar while the traffic lights stay native, so the former "double bar"
+        # collapses into our own title_bar (QTBUG-133215 is fixed in bundled Qt).
+        # HAINTAG_MAC_CLASSIC=1 falls back to the stock native title bar.
+        self._mac_expanded = sys.platform == 'darwin' and os.environ.get('HAINTAG_MAC_CLASSIC') != '1'
+        if self._mac_expanded:
+            self.setWindowFlags(
+                Qt.WindowType.Window
+                | Qt.WindowType.ExpandedClientAreaHint
+                | Qt.WindowType.NoTitleBarBackgroundHint
+            )
+            # Shell geometry is manual; keep safe-area insets out of layout margins.
+            self.setAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, False)
+        elif sys.platform == 'darwin':
             self.setWindowFlags(Qt.WindowType.Window)
         else:
             self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -299,13 +370,20 @@ class MainWindow(QWidget):
 
         self.surface = WindowSurface(self)
         self.surface.setObjectName('WindowSurface')
-        self.surface.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
-        self.title_bar = QWidget(self.surface)
+        self.title_bar = _TitleBarSurface(self.surface)
         self.title_bar.setObjectName('TitleBar')
         self.title_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.title_bar.setCursor(Qt.CursorShape.OpenHandCursor)
         self.title_bar.installEventFilter(self)
+        if self._mac_expanded:
+            # Traffic lights overlay our bar's (empty) left end; don't let the
+            # safe-area inset distort the bar's own layout.
+            self.surface.setAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, False)
+            self.title_bar.setAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, False)
+            # Surface fills the window edge-to-edge; the native window mask rounds
+            # the corners, so the inset chrome (1px border + 12px radius) must go.
+            self.surface.set_plain(True)
         title_layout = QHBoxLayout(self.title_bar)
         title_layout.setContentsMargins(_dp(12), _dp(6), _dp(12), _dp(6))
         title_layout.setSpacing(2)
@@ -315,7 +393,7 @@ class MainWindow(QWidget):
         self.btn_settings = self._create_title_button('⚙', self._toggle_settings)
         self.btn_gallery = self._create_title_button('🖼', self._open_image_manager)
         self.btn_help = self._create_title_button('?', self._show_shortcuts_panel)
-        self.btn_pin = self._create_title_button('📌', lambda: self._toggle_pin())
+        self.btn_pin = self._create_title_button('', lambda: self._toggle_pin())
         self.btn_min = self._create_title_button('─', self.showMinimized)
         self.btn_max = self._create_title_button('□', self._toggle_maximize)
         self.btn_close = self._create_title_button('×', self.close, object_name='CloseButton')
@@ -327,10 +405,10 @@ class MainWindow(QWidget):
                 button.hide()
         self._set_button_active(self.btn_settings, False)
         self._set_button_active(self.btn_pin, False)
+        self._refresh_titlebar_pin_icon(False)
 
-        self.content_host = QWidget(self.surface)
+        self.content_host = _ContentHostSurface(self.surface)
         self.content_host.setObjectName('ContentHost')
-        self.content_host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.workspace = Workspace(self.content_host)
         self.workspace.setObjectName('Workspace')
         self.workspace.set_dock_query(self._dock_query)
@@ -369,7 +447,8 @@ class MainWindow(QWidget):
             self._library_panel.set_entries(artists, ocs)
         self._library_panel.set_current_section(self._state.settings.library_last_section)
 
-        self.dock_preview = QWidget(self.content_host)
+        self.dock_preview = RoundedPanel(self.content_host, bg='dock_preview',
+                                         border='dock_preview_border')
         self.dock_preview.setObjectName('DockPreview')
         self.dock_preview.hide()
 
@@ -407,19 +486,24 @@ class MainWindow(QWidget):
 
         self.main_card = WidgetCard('widget-main', min_size=QSize(520, 400), parent=self.workspace)
         self.main_card.set_workbench_chrome(True)
+        self.main_card.set_border_key('line_hover')
+        # The workbench darkening lives on the card body itself, so the tone
+        # reaches the border and both bottom arcs — an inner filled panel would
+        # stop at the 10dp content inset and leave a lighter moat around itself.
+        self.main_card.set_body_fill_key('bg_card_strip')
         pal = current_palette()
         self.main_card.setStyleSheet(
-            f"#WidgetCard {{ background: {pal['bg_card']}; border: 1px solid {pal['line_hover']}; border-radius: {_dp(4)}px; }}"
+            f"#WidgetCard {{ background: transparent; border: none; }}"
             f"#WidgetCard:hover {{ border-color: {pal['line_strong']}; }}"
-            f"#WidgetDragStrip {{ background: {pal['bg_card_strip']}; border-top-left-radius: {_dp(4)}px; border-top-right-radius: {_dp(4)}px; border-bottom: 1px solid {pal['line']}; }}"
-            f"#WidgetDragStrip:hover {{ background: {pal['bg_card_strip_hover']}; }}"
-            f"QPushButton#WidgetGrip {{ color: {pal['text_dim']}; background: transparent; border: none; border-radius: {_dp(3)}px; font-size: {_fs('fs_13')}; }}"
-            f"QPushButton#WidgetGrip:hover {{ background: {pal['hover_bg_strong']}; color: {pal['text_muted']}; }}"
-            f"QPushButton#WidgetCloseBtn, QPushButton#WidgetPinBtn {{ background: transparent; border: none; color: {pal['text_muted']}; border-radius: {_dp(3)}px; font-size: {_fs('fs_12')}; }}"
-            f"QPushButton#WidgetCloseBtn:hover, QPushButton#WidgetPinBtn:hover {{ background: {pal['hover_bg_strong']}; color: {pal['text']}; }}"
+            f"#WidgetDragStrip {{ background: transparent; border: none; }}"
+            f"#WidgetDragStrip:hover {{ background: transparent; }}"
+            f"QPushButton#WidgetGrip {{ color: {pal['text_dim']}; background: transparent; border: none; font-size: {_fs('fs_13')}; }}"
+            f"QPushButton#WidgetGrip:hover {{ color: {pal['text_muted']}; }}"
+            f"QPushButton#WidgetCloseBtn, QPushButton#WidgetPinBtn {{ background: transparent; border: none; color: {pal['text_muted']}; font-size: {_fs('fs_12')}; }}"
+            f"QPushButton#WidgetCloseBtn:hover, QPushButton#WidgetPinBtn:hover {{ color: {pal['text']}; }}"
             f"QPushButton#WidgetResizeHandle {{ color: {pal['text_label']}; background: transparent; border: none; font-size: {_fs('fs_9')}; }}"
         )
-        self.main_card.set_content_margins(0, None, 0, 0)
+        self.main_card.set_content_margins(_dp(10), None, _dp(10), _dp(10))
         self._workbench_oc_strip = WorkbenchOCStrip(self._translator, self.main_card)
         self._workbench_oc_strip.set_entries(ocs)
         self._workbench_oc_strip.add_requested.connect(self._show_oc_add_menu)
@@ -444,7 +528,9 @@ class MainWindow(QWidget):
         self._main_bottom_panel.setObjectName("WorkbenchBottomPanel")
         bottom_layout = QVBoxLayout(self._main_bottom_panel)
         bottom_layout.setContentsMargins(0, 0, 0, 0)
-        bottom_layout.setSpacing(0)
+        # The recent rail and the prompt well are two separate boxes now; with
+        # 0 here they fused into one slab.
+        bottom_layout.setSpacing(_dp(10))
         self.workbench_timeline = WorkbenchTimeline(self._translator, self._main_bottom_panel)
         self.workbench_timeline.view_all_requested.connect(
             lambda: self._open_history_panel(toggle=True, anchor=QCursor.pos())
@@ -459,12 +545,14 @@ class MainWindow(QWidget):
         self._main_splitter.setStretchFactor(1, 1)
         self.input_widget.setMinimumHeight(_dp(80))
         self.output_widget.setMinimumHeight(_dp(120))
-        self._main_bottom_panel.setMinimumHeight(_dp(168))
+        self._main_bottom_panel.setMinimumHeight(_dp(178))
         self._main_input_on_top = False
         main_root.addWidget(self._main_splitter, 1)
         self.main_card.set_content(self._main_container)
         # Swap button — floating on splitter handle
-        self._swap_btn = QPushButton("⇅", self._main_container)
+        self._swap_btn = HoverPillButton("⇅", self._main_container)
+        self._swap_btn.set_pill_colors(normal='bg_surface', hover='hover_bg_strong',
+                                       border='line_hover')
         self._swap_btn.setFixedSize(_dp(28), _dp(16))
         self._swap_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._swap_btn.setToolTip(self._translator.t('swap_layout'))
@@ -626,8 +714,14 @@ class MainWindow(QWidget):
         self._position_settings_overlay()
 
     def _create_title_button(self, text: str, slot, *, object_name: str = 'TitleBarButton') -> QPushButton:
-        button = QPushButton(text, self.title_bar)
+        # Hover/active pill is self-painted (antialiased); QSS keeps it
+        # transparent and only sets glyph colour + fixed size.
+        button = HoverPillButton(text, self.title_bar)
         button.setObjectName(object_name)
+        if object_name == 'CloseButton':
+            button.set_pill_colors(normal=None, hover='close_hover')
+        else:
+            button.set_pill_colors(normal=None, hover='hover_bg_strong', active='accent')
         button.clicked.connect(slot)
         return button
 
@@ -653,6 +747,16 @@ class MainWindow(QWidget):
         button.setProperty('active', active)
         self.style().unpolish(button)
         self.style().polish(button)
+
+    def _refresh_titlebar_pin_icon(self, pinned: bool | None = None) -> None:
+        """Repaint the flat push-pin glyph for the current pin + palette state."""
+        if pinned is None:
+            pinned = bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        p = current_palette()
+        color = p['accent_text'] if pinned else p['text_muted']
+        self.btn_pin.setText('')
+        self.btn_pin.setIcon(pin_icon(_dp(15), color, pinned=pinned))
+        self.btn_pin.setIconSize(QSize(_dp(15), _dp(15)))
 
     def _load_state_into_ui(self) -> None:
         self.settings_panel.apply_settings(self._state.settings)
@@ -864,24 +968,30 @@ class MainWindow(QWidget):
         pal = current_palette()
         if hasattr(self, "main_card") and self.main_card is not None:
             self.main_card.setStyleSheet(
-                f"#WidgetCard {{ background: {pal['bg_card']}; border: 1px solid {pal['line_hover']}; border-radius: {_dp(4)}px; }}"
+                f"#WidgetCard {{ background: transparent; border: none; }}"
                 f"#WidgetCard:hover {{ border-color: {pal['line_strong']}; }}"
-                f"#WidgetDragStrip {{ background: {pal['bg_card_strip']}; border-top-left-radius: {_dp(4)}px; border-top-right-radius: {_dp(4)}px; border-bottom: 1px solid {pal['line']}; }}"
-                f"#WidgetDragStrip:hover {{ background: {pal['bg_card_strip_hover']}; }}"
-                f"QPushButton#WidgetGrip {{ color: {pal['text_dim']}; background: transparent; border: none; border-radius: {_dp(3)}px; font-size: {_fs('fs_13')}; }}"
-                f"QPushButton#WidgetGrip:hover {{ background: {pal['hover_bg_strong']}; color: {pal['text_muted']}; }}"
-                f"QPushButton#WidgetCloseBtn, QPushButton#WidgetPinBtn {{ background: transparent; border: none; color: {pal['text_muted']}; border-radius: {_dp(3)}px; font-size: {_fs('fs_12')}; }}"
-                f"QPushButton#WidgetCloseBtn:hover, QPushButton#WidgetPinBtn:hover {{ background: {pal['hover_bg_strong']}; color: {pal['text']}; }}"
+                f"#WidgetDragStrip {{ background: transparent; border: none; }}"
+                f"#WidgetDragStrip:hover {{ background: transparent; }}"
+                f"QPushButton#WidgetGrip {{ color: {pal['text_dim']}; background: transparent; border: none; font-size: {_fs('fs_13')}; }}"
+                f"QPushButton#WidgetGrip:hover {{ color: {pal['text_muted']}; }}"
+                f"QPushButton#WidgetCloseBtn, QPushButton#WidgetPinBtn {{ background: transparent; border: none; color: {pal['text_muted']}; font-size: {_fs('fs_12')}; }}"
+                f"QPushButton#WidgetCloseBtn:hover, QPushButton#WidgetPinBtn:hover {{ color: {pal['text']}; }}"
                 f"QPushButton#WidgetResizeHandle {{ color: {pal['text_label']}; background: transparent; border: none; font-size: {_fs('fs_9')}; }}"
             )
         if hasattr(self, "_main_container") and self._main_container is not None:
             self._main_container.setStyleSheet(
-                f"QWidget#WorkbenchMainContainer {{ background: {pal['bg_card_strip']}; }}"
-                f"QWidget#WorkbenchBottomPanel {{ background: {pal['bg_card_strip']}; }}"
-                f"QSplitter#WorkbenchMainSplitter {{ background: {pal['bg_card_strip']}; }}"
-                f"QSplitter#WorkbenchMainSplitter::handle:vertical {{ background: {pal['line']}; height: {_dp(1)}px; margin: {_dp(4)}px {_dp(16)}px; }}"
-                f"QPushButton#WorkbenchDividerHandle {{ background: {pal['bg_surface']}; color: {pal['text_muted']}; border: 1px solid {pal['line_hover']}; border-radius: {_dp(8)}px; font-size: {_fs('fs_10')}; padding: 0px; }}"
-                f"QPushButton#WorkbenchDividerHandle:hover {{ background: {pal['hover_bg_strong']}; color: {pal['text']}; }}"
+                # The darkened fill is the card body itself (set_body_fill_key);
+                # everything stacked on it stays transparent so no square box
+                # can cover the card's rounded corners.
+                f"QWidget#WorkbenchMainContainer {{ background: transparent; }}"
+                f"QWidget#WorkbenchBottomPanel {{ background: transparent; }}"
+                f"QSplitter#WorkbenchMainSplitter {{ background: transparent; }}"
+                f"QSplitter#WorkbenchMainSplitter::handle:vertical {{ background: {pal['line']}; height: {_dp(1)}px; margin: {_dp(4)}px {_dp(WB_INSET)}px; }}"
+                # Base rule would grow the handle to 2px on hover and reflow the
+                # split; keep the accent tint, keep the height.
+                f"QSplitter#WorkbenchMainSplitter::handle:vertical:hover {{ background: {pal['accent_handle']}; height: {_dp(1)}px; }}"
+                f"QPushButton#WorkbenchDividerHandle {{ background: transparent; color: {pal['text_muted']}; border: none; font-size: {_fs('fs_10')}; padding: 0px; }}"
+                f"QPushButton#WorkbenchDividerHandle:hover {{ color: {pal['text']}; }}"
                 f"QLabel#WorkbenchRightClickHint {{ color: {pal['text_label']}; background: transparent; font-size: {_fs('fs_9')}; font-style: italic; }}"
             )
         if hasattr(self, "_main_splitter") and self._main_splitter is not None:
@@ -891,7 +1001,7 @@ class MainWindow(QWidget):
         if hasattr(self, "output_widget") and self.output_widget is not None:
             self.output_widget.setMinimumHeight(_dp(120))
         if hasattr(self, "_main_bottom_panel") and self._main_bottom_panel is not None:
-            self._main_bottom_panel.setMinimumHeight(_dp(168))
+            self._main_bottom_panel.setMinimumHeight(_dp(178))
         if hasattr(self, "_swap_btn") and self._swap_btn is not None:
             self._swap_btn.setFixedSize(_dp(28), _dp(16))
         if hasattr(self, "_destroy_combo") and self._destroy_combo is not None:
@@ -1499,7 +1609,7 @@ class MainWindow(QWidget):
             self.show()
         self._apply_native_window_style()
         self._set_button_active(self.btn_pin, pinned)
-        self.btn_pin.setText('📌' if pinned else '📍')
+        self._refresh_titlebar_pin_icon(pinned)
         self.btn_pin.setToolTip(self._translator.t('pin_off') if pinned else self._translator.t('pin_on'))
 
     def _apply_full_profile_state(self, state: AppState) -> None:
@@ -1705,7 +1815,10 @@ class MainWindow(QWidget):
             return
         self._applying_shell_layout = True
         try:
-            outer = self.rect().adjusted(WINDOW_SURFACE_MARGIN, WINDOW_SURFACE_MARGIN, -WINDOW_SURFACE_MARGIN, -WINDOW_SURFACE_MARGIN)
+            # Expanded mode: the surface IS the window face — no inset band needed
+            # (that 8px band exists for the Windows frameless shadow/resize zone).
+            margin = 0 if self._mac_expanded else WINDOW_SURFACE_MARGIN
+            outer = self.rect().adjusted(margin, margin, -margin, -margin)
             self.surface.setGeometry(outer)
             self.title_bar.setGeometry(0, 0, outer.width(), TITLEBAR_HEIGHT)
             self.content_host.setGeometry(0, TITLEBAR_HEIGHT, outer.width(), outer.height() - TITLEBAR_HEIGHT)
@@ -1887,10 +2000,12 @@ class MainWindow(QWidget):
         layout.addWidget(list_widget, 1)
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        cancel_btn = QPushButton(self._translator.t('cancel'), inner)
+        cancel_btn = HoverPillButton(self._translator.t('cancel'), inner)
         cancel_btn.setObjectName('PopupBtn')
-        ok_btn = QPushButton(self._translator.t('ok'), inner)
+        cancel_btn.set_pill_colors(normal='hover_bg_strong', hover='line_hover', border='line')
+        ok_btn = HoverPillButton(self._translator.t('ok'), inner)
         ok_btn.setObjectName('PopupBtn')
+        ok_btn.set_pill_colors(normal='hover_bg_strong', hover='line_hover', border='line')
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(ok_btn)
         layout.addLayout(btn_row)
@@ -2047,7 +2162,8 @@ class MainWindow(QWidget):
         popup = QWidget(self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         popup.setMinimumSize(min_width, min_height)
-        inner = QWidget(popup)
+        # Panel surface self-painted (antialiased) — QSS #PopupPanel stays transparent.
+        inner = RoundedPanel(popup, bg='bg_surface', border='line_hover', radius_token=RAD_MD)
         inner.setObjectName('PopupPanel')
         inner.setMinimumWidth(min_width)
 
@@ -2155,8 +2271,9 @@ class MainWindow(QWidget):
         header = QHBoxLayout(drag_bar)
         header.setContentsMargins(_dp(8), 0, _dp(4), 0)
         header.addStretch()
-        close_btn = QPushButton('×', drag_bar)
+        close_btn = HoverPillButton('×', drag_bar)
         close_btn.setObjectName('PopupClose')
+        close_btn.set_pill_colors(normal=None, hover='delete_hover')
         close_btn.clicked.connect(popup.close)
         header.addWidget(close_btn)
 
@@ -2197,7 +2314,7 @@ class MainWindow(QWidget):
             val_lbl = QLabel(f'{default}%', inner)
             row.addWidget(val_lbl)
             layout.addLayout(row)
-            slider = QSlider(Qt.Orientation.Horizontal, inner)
+            slider = RoundHandleSlider(Qt.Orientation.Horizontal, inner)
             slider.setRange(0, 100)
             slider.setValue(default)
             slider.valueChanged.connect(lambda v, a=attr, vl=val_lbl: self._on_bg_slider(a, v, vl))
@@ -2239,8 +2356,9 @@ class MainWindow(QWidget):
         layout.addWidget(spin)
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        ok_btn = QPushButton(self._translator.t('ok'), inner)
+        ok_btn = HoverPillButton(self._translator.t('ok'), inner)
         ok_btn.setObjectName('PopupBtn')
+        ok_btn.set_pill_colors(normal='hover_bg_strong', hover='line_hover', border='line')
         ok_btn.clicked.connect(lambda: (callback(spin.value()), popup.close()))
         btn_row.addWidget(ok_btn)
         layout.addLayout(btn_row)
@@ -2295,7 +2413,7 @@ class MainWindow(QWidget):
         app = QApplication.instance()
         if app is None:
             return
-        from .theme import generate_qss, scale_qss
+        from .theme import control_surfaces_qss, generate_qss, scale_qss
         from .ui_tokens import set_app_ui_scale
         theme = self._state.settings.theme or 'dark'
         opacity = self._state.settings.card_opacity
@@ -2312,7 +2430,7 @@ class MainWindow(QWidget):
             theme, custom_palette=self._custom_palette, card_opacity=opacity,
             brightness=brightness, body_font_pt=settings.body_font_point_size,
             font_family=font_family_css,
-        ), settings.ui_scale_percent))
+        ), settings.ui_scale_percent) + control_surfaces_qss(settings.ui_scale_percent))
         app.setFont(build_body_font(settings.font_profile, settings.body_font_point_size, custom_family))
         # Notify image manager to re-apply theme
         if hasattr(self, '_image_manager') and self._image_manager is not None:
@@ -2333,6 +2451,7 @@ class MainWindow(QWidget):
         # Refresh tag category highlighter colors
         self.output_widget.refresh_highlighter()
         self.output_widget.apply_workbench_style()
+        self._refresh_titlebar_pin_icon()
         self._apply_main_workbench_style()
         self.input_widget.apply_workbench_style()
         if hasattr(self, 'workbench_timeline') and self.workbench_timeline is not None:
@@ -3094,7 +3213,7 @@ class MainWindow(QWidget):
         self.btn_gallery.setToolTip(self._translator.t('image_manager'))
         self.btn_help.setToolTip(self._translator.t('shortcuts'))
         self._version_label.setToolTip(self._translator.t("changelog"))
-        self.btn_pin.setText('📌' if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) else '📍')
+        self._refresh_titlebar_pin_icon()
         self.btn_pin.setToolTip(
             self._translator.t('pin_off') if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) else self._translator.t('pin_on')
         )
@@ -3589,15 +3708,9 @@ class MainWindow(QWidget):
         popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
-        surface = QWidget(popup)
+        # Surface self-painted (antialiased) by RoundedPanel.
+        surface = RoundedPanel(popup, bg='bg', border='line_strong', radius_token=RAD_MD)
         surface.setObjectName("ChangelogSurface")
-        surface.setStyleSheet(f"""
-            #ChangelogSurface {{
-                background: {pal['bg']};
-                border: 1px solid {pal['line_strong']};
-                border-radius: {_dp(8)}px;
-            }}
-        """)
 
         layout = QVBoxLayout(surface)
         layout.setContentsMargins(_dp(16), _dp(12), _dp(16), _dp(12))
@@ -3612,13 +3725,15 @@ class MainWindow(QWidget):
         text_edit = QTextEdit(surface)
         text_edit.setReadOnly(True)
         text_edit.setPlainText(content)
+        # Rounded body via the antialiased 9-patch surface (QSS radius aliases);
+        # border-width==slice eats the content box, so padding compensates.
+        from .qss_surfaces import surface_decl
+        _slice = _rad(RAD_SM) + 1
         text_edit.setStyleSheet(f"""
             QTextEdit {{
-                background: {pal['bg_content']};
+                {surface_decl(_rad(RAD_SM), pal['bg_content'], pal['line'])}
                 color: {pal['text_muted']};
-                border: 1px solid {pal['line']};
-                border-radius: {_dp(4)}px;
-                padding: {_dp(8)}px;
+                padding: {max(0, _dp(8) + 1 - _slice)}px;
                 font-size: {_fs('fs_11')};
             }}
         """)

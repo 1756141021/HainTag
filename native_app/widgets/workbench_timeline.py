@@ -1,11 +1,50 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
+from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
+from ..icons import paint_rounded_surface
 from ..models import HistoryEntry
 from ..theme import _fs, current_palette
-from ..ui_tokens import _dp
+from ..ui_tokens import RAD_SM, RAD_XS, WB_INSET, _dp, _rad
+
+
+class _TimelineCard(QWidget):
+    """Timeline history card: the rounded fill+border is painted here with
+    QPainter antialiasing — QSS border-radius corners rasterise without AA.
+    The #WorkbenchTimelineCard QSS rule keeps only layout properties (a
+    transparent fill, a layout-neutral transparent 1px border and the min/max
+    widths). Colours are palette lookups at paint time so theme swaps stay
+    live."""
+
+    def paintEvent(self, event) -> None:
+        pal = current_palette()
+        painter = QPainter(self)
+        paint_rounded_surface(painter, self.rect(), _rad(RAD_SM),
+                              bg=pal['bg_prompt'], border=pal['line'])
+        painter.end()
+
+
+class _TimelineRow(QWidget):
+    """Clickable header of the recent-generation rail. The hover tint is
+    painted ON TOP of the rail's fill; a QSS `background` would REPLACE that
+    opaque fill with hover_bg — a 6%-alpha wash — and make the whole strip
+    see-through down to the translucent card."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.hoverable = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def paintEvent(self, event) -> None:
+        if not (self.hoverable and self.underMouse()):
+            return
+        pal = current_palette()
+        painter = QPainter(self)
+        paint_rounded_surface(painter, self.rect(), _rad(RAD_SM),
+                              bg=pal['hover_bg_strong'])
+        painter.end()
 
 
 class WorkbenchTimeline(QWidget):
@@ -22,13 +61,15 @@ class WorkbenchTimeline(QWidget):
         self._items: list[dict] = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        # Same inset as the TAG well above and the prompt well below, so the
+        # rail is a box in the same column instead of a full-width slab.
+        root.setContentsMargins(_dp(WB_INSET), 0, _dp(WB_INSET), 0)
         root.setSpacing(0)
 
-        self._row = QWidget(self)
+        self._row = _TimelineRow(self)
         self._row.setObjectName("WorkbenchTimelineRow")
         row = QHBoxLayout(self._row)
-        row.setContentsMargins(_dp(14), _dp(8), _dp(14), _dp(8))
+        row.setContentsMargins(_dp(12), _dp(8), _dp(12), _dp(8))
         row.setSpacing(_dp(10))
 
         self._caret = QLabel("▶", self._row)
@@ -87,15 +128,38 @@ class WorkbenchTimeline(QWidget):
         self._cards_host = QWidget(self._expanded_row)
         self._cards_host.setObjectName("WorkbenchTimelineCards")
         self._expanded_layout = QHBoxLayout(self._cards_host)
-        self._expanded_layout.setContentsMargins(_dp(14), _dp(12), _dp(14), _dp(12))
+        self._expanded_layout.setContentsMargins(_dp(12), _dp(12), _dp(12), _dp(12))
         self._expanded_layout.setSpacing(_dp(8))
         self._expanded_row.setWidget(self._cards_host)
         self._expanded_row.hide()
         root.addWidget(self._expanded_row, 0)
 
-        self._row.mousePressEvent = lambda event: self.toggle_expanded()
+        # Event filter rather than reassigning _row.mousePressEvent, which
+        # swallowed every press on the strip regardless of button.
+        self._row.installEventFilter(self)
         self.set_items([])
         self.apply_workbench_style()
+
+    def paintEvent(self, event) -> None:
+        # One raised surface behind both the header row and the drawer, so the
+        # collapsed and expanded states are the same object. Inset to match the
+        # wells above and below; the children stay transparent.
+        pal = current_palette()
+        painter = QPainter(self)
+        paint_rounded_surface(
+            painter, self.rect().adjusted(_dp(WB_INSET), 0, -_dp(WB_INSET), 0),
+            _rad(RAD_SM), bg=pal['bg_surface'], border=pal['line_hover'])
+        painter.end()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._row:
+            if (event.type() == QEvent.Type.MouseButtonPress
+                    and event.button() == Qt.MouseButton.LeftButton):
+                self.toggle_expanded()
+                return True
+            if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+                self._row.update()  # repaint the self-drawn hover tint
+        return super().eventFilter(watched, event)
 
     def set_items(self, items: list[dict]) -> None:
         self._items = list(items or [])
@@ -104,10 +168,29 @@ class WorkbenchTimeline(QWidget):
             current = next((item for item in self._items if item.get("current")), self._items[0])
             prompt = str(current.get("prompt", "") or "")
             self._current.setText(f"● \"{prompt}\"")
-        else:
-            self._current.setText("● \"\"")
+        self._apply_empty_state()
         self._rebuild_rail()
         self._rebuild_cards()
+
+    def _apply_empty_state(self) -> None:
+        """With no history the caret, both dividers and the (zero-width) dot
+        rail have nothing to show — left visible they rendered as two touching
+        separators and a stray '● ""'. The current-prompt label stays visible
+        but empty: it carries the row's stretch, and hiding it would let the
+        remaining labels spread across the strip."""
+        has_items = bool(self._items)
+        for widget in (self._caret, self._divider_a, self._rail, self._divider_b):
+            widget.setVisible(has_items)
+        if not has_items:
+            self._current.setText("")
+        self._row.setCursor(Qt.CursorShape.PointingHandCursor if has_items
+                            else Qt.CursorShape.ArrowCursor)
+        # Gates the hover tint, so an empty rail does not light up as if it
+        # could be opened.
+        self._row.hoverable = has_items
+        self._row.update()
+        if not has_items and self._expanded:
+            self.toggle_expanded()
 
     def set_history_entries(self, entries: list[HistoryEntry]) -> None:
         items: list[dict] = []
@@ -160,6 +243,8 @@ class WorkbenchTimeline(QWidget):
         self._rebuild_cards()
 
     def toggle_expanded(self) -> None:
+        if not self._expanded and not self._items:
+            return  # nothing to expand into but a 112px-tall empty band
         self._expanded = not self._expanded
         self._caret.setText("▼" if self._expanded else "▶")
         self._expanded_row.setVisible(self._expanded)
@@ -171,7 +256,7 @@ class WorkbenchTimeline(QWidget):
             if widget is not None:
                 widget.deleteLater()
         for item in self._items[:18]:
-            card = QWidget(self._cards_host)
+            card = _TimelineCard(self._cards_host)
             card.setObjectName("WorkbenchTimelineCard")
             card.setFixedSize(_dp(180), _dp(82))
             card_layout = QVBoxLayout(card)
@@ -216,26 +301,30 @@ class WorkbenchTimeline(QWidget):
     def apply_workbench_style(self) -> None:
         pal = current_palette()
         self.setStyleSheet(
-            f"QWidget#WorkbenchTimeline {{ background: {pal['bg_card_strip']}; border-top: 1px solid {pal['line']}; border-bottom: 1px solid {pal['line']}; }}"
-            f"QWidget#WorkbenchTimelineRow {{ background: {pal['bg_surface']}; }}"
-            f"QWidget#WorkbenchTimelineRow:hover {{ background: {pal['hover_bg']}; }}"
+            # No rule for #WorkbenchTimeline: it is a QWidget subclass, so Qt
+            # never sets WA_StyledBackground and the fill/hairlines it used to
+            # declare never rendered. Its surface is painted in paintEvent.
+            # The row's fill and hover tint are painted too — see _TimelineRow.
+            f"QWidget#WorkbenchTimelineRow {{ background: transparent; }}"
             f"QLabel#WorkbenchTimelineCaret, QLabel#WorkbenchTimelineIcon {{ color: {pal['text_label']}; font-size: {_fs('fs_10')}; }}"
             f"QLabel#WorkbenchTimelineLabel {{ color: {pal['text_label']}; font-size: {_fs('fs_10')}; letter-spacing: 1px; }}"
             f"QLabel#WorkbenchTimelineCount {{ color: {pal['text_muted']}; font-size: {_fs('fs_10')}; }}"
-            f"QFrame#WorkbenchTimelineDot {{ background: {pal['line_strong']}; border-radius: {_dp(2)}px; }}"
+            f"QFrame#WorkbenchTimelineDot {{ background: {pal['line_strong']}; border-radius: {_rad(RAD_XS)}px; }}"
             f"QFrame#WorkbenchTimelineDot[current=\"true\"] {{ background: {pal['accent_text']}; }}"
             f"QFrame#WorkbenchTimelineDot[failed=\"true\"] {{ background: {pal['delete_hover']}; }}"
             f"QLabel#WorkbenchTimelineDivider {{ background: {pal['line']}; }}"
             f"QLabel#WorkbenchTimelineCurrent {{ color: {pal['text_muted']}; font-size: {_fs('fs_12')}; }}"
-            f"QPushButton#WorkbenchTimelineAction {{ background: transparent; color: {pal['text_label']}; border: none; border-radius: {_dp(3)}px; padding: {_dp(2)}px {_dp(6)}px; font-size: {_fs('fs_11')}; }}"
+            f"QPushButton#WorkbenchTimelineAction {{ background: transparent; color: {pal['text_label']}; border: none; border-radius: {_rad(RAD_XS)}px; padding: {_dp(2)}px {_dp(6)}px; font-size: {_fs('fs_11')}; }}"
             f"QPushButton#WorkbenchTimelineAction:hover {{ color: {pal['accent_text']}; background: {pal['accent_sub']}; }}"
-            f"QScrollArea#WorkbenchTimelineExpanded {{ background: {pal['bg_card_strip']}; border-top: 1px solid {pal['line']}; }}"
-            f"QWidget#WorkbenchTimelineCards {{ background: {pal['bg_card_strip']}; }}"
-            f"QWidget#WorkbenchTimelineCard {{ background: {pal['bg_surface']}; border: 1px solid {pal['line']}; border-radius: {_dp(5)}px; min-width: {_dp(160)}px; max-width: {_dp(180)}px; }}"
+            # Drawer sits on the rail's own surface; only the hairline that
+            # separates it from the header row is its own.
+            f"QScrollArea#WorkbenchTimelineExpanded {{ background: transparent; border-top: 1px solid {pal['line']}; }}"
+            f"QWidget#WorkbenchTimelineCards {{ background: transparent; }}"
+            f"QWidget#WorkbenchTimelineCard {{ background: transparent; border: 1px solid transparent; min-width: {_dp(160)}px; max-width: {_dp(180)}px; }}"
             f"QLabel#WorkbenchTimelineCardTime {{ color: {pal['accent_text']}; font-size: {_fs('fs_10')}; }}"
             f"QLabel#WorkbenchTimelineCardPrompt {{ color: {pal['text']}; font-size: {_fs('fs_11')}; }}"
             f"QLabel#WorkbenchTimelineCardMeta {{ color: {pal['text_label']}; font-size: {_fs('fs_9')}; }}"
             f"QScrollBar:horizontal {{ background: transparent; height: {_dp(8)}px; }}"
-            f"QScrollBar::handle:horizontal {{ background: {pal['scrollbar']}; border-radius: {_dp(4)}px; min-width: {_dp(24)}px; }}"
+            f"QScrollBar::handle:horizontal {{ background: {pal['scrollbar']}; border-radius: {_rad(RAD_XS)}px; min-width: {_dp(24)}px; }}"
         )
         self._rebuild_rail()

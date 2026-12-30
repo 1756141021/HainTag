@@ -6,7 +6,7 @@ import sys
 from functools import partial
 
 from PyQt6.QtCore import QRect, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -20,7 +20,6 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QSplitter,
     QStackedWidget,
     QTextEdit,
@@ -32,7 +31,9 @@ from PyQt6.QtWidgets import (
 from ..i18n import Translator
 from ..file_filters import image_filter, python_filter
 from ..theme import _fs, current_palette, is_theme_light
-from ..ui_tokens import _dp
+from ..ui_tokens import _dp, _rad, RAD_SM, RAD_XS
+from ..icons import paint_rounded_surface
+from .common import DashedRectButton, HoverPillButton, RoundHandleSlider
 from .output_widget import CATEGORY_COLORS, CATEGORY_COLORS_LIGHT
 
 
@@ -187,18 +188,27 @@ def _local_colors() -> dict[str, str]:
     }
 
 
-def _local_button_style(*, primary: bool = False, compact: bool = False) -> str:
-    c = _local_colors()
-    bg = c["fg0"] if primary else "transparent"
-    fg = c["bg0"] if primary else c["fg1"]
-    border = c["fg0"] if primary else c["line2"]
+def _local_pill(btn, *, primary: bool = False, compact: bool = False) -> None:
+    """Style a local-tab HoverPillButton exactly like the app-wide filled
+    rounded squares (the workbench copy/edit buttons): a solid self-painted
+    surface + hairline border — NOT the 9-patch, whose stretched corners read
+    rounder than the QPainter-drawn pills. Fills are palette KEYS resolved at
+    paint time; QSS only sets text metrics."""
+    p = current_palette()
+    if primary:
+        btn.set_pill_colors(normal='accent', hover='accent_hover',
+                            disabled='disabled_bg', border='accent_hover')
+        fg, fg_hover = p['accent_text'], p['accent_text_hover']
+    else:
+        btn.set_pill_colors(normal='bg_surface', hover='hover_bg_strong',
+                            disabled='disabled_bg', border='line_hover')
+        fg, fg_hover = p['text_body'], p['text']
     pad = "0px 8px" if compact else "6px 12px"
-    return (
-        f"QPushButton {{ background: {bg}; color: {fg}; border: 1px solid {border}; "
-        f"border-radius: 3px; padding: {pad}; font-size: {_fs('fs_10')}; letter-spacing: 0.04em; }}"
-        f"QPushButton:hover {{ background: {c['accent_hover'] if primary else c['bg3']}; "
-        f"color: {c['bg0'] if primary else c['fg0']}; border-color: {c['fg3'] if not primary else c['accent_hover']}; }}"
-        f"QPushButton:disabled {{ color: {c['fg3']}; border-color: {c['line']}; background: transparent; }}"
+    btn.setStyleSheet(
+        f"QPushButton {{ background: transparent; border: none; color: {fg}; "
+        f"padding: {pad}; font-size: {_fs('fs_10')}; letter-spacing: 0.04em; }}"
+        f"QPushButton:hover {{ color: {fg_hover}; }}"
+        f"QPushButton:disabled {{ color: {p['disabled_text']}; }}"
     )
 
 
@@ -257,7 +267,7 @@ class _LocalTagChip(QLabel):
             color = _semantic_category_color(self._category)
         fg = _readable_text_for_hex(color) if "_readable_text_for_hex" in globals() else "#ffffff"
         self.setStyleSheet(
-            f"background: {color}; color: {fg}; border: none; border-radius: 2px; "
+            f"background: {color}; color: {fg}; border: none; border-radius: {_rad(RAD_XS)}px; "
             f"padding: 0px {_dp(8)}px; font-size: {_fs('fs_10')};"
         )
 
@@ -419,15 +429,15 @@ class _LocalTaggerTab(QWidget):
         self._setup_python_error.setWordWrap(True)
         self._setup_python_error.hide()
 
-        link_btn = QPushButton(self._t.t("interr_open_download"), steps_host)
+        link_btn = HoverPillButton(self._t.t("interr_open_download"), steps_host)
         link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        link_btn.setStyleSheet(_local_button_style())
+        _local_pill(link_btn)
         link_btn.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl("https://huggingface.co/cella110n/cl_tagger/tree/main/cl_tagger_1_02")
         ))
-        select_btn = QPushButton(self._t.t("interr_select_model_dir"), steps_host)
+        select_btn = HoverPillButton(self._t.t("interr_select_model_dir"), steps_host)
         select_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        select_btn.setStyleSheet(_local_button_style(primary=True))
+        _local_pill(select_btn, primary=True)
         select_btn.clicked.connect(self._browse_model_dir)
         model_actions = [link_btn, select_btn]
 
@@ -441,13 +451,13 @@ class _LocalTaggerTab(QWidget):
         self._setup_model_step = model_step
         steps_layout.addWidget(model_step)
 
-        self._auto_setup_btn = QPushButton(self._t.t("interr_auto_setup"), steps_host)
+        self._auto_setup_btn = HoverPillButton(self._t.t("interr_auto_setup"), steps_host)
         self._auto_setup_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._auto_setup_btn.setStyleSheet(_local_button_style(primary=True))
+        _local_pill(self._auto_setup_btn, primary=True)
         self._auto_setup_btn.clicked.connect(self._start_env_setup)
-        manual_btn = QPushButton(self._t.t("interr_manual_python"), steps_host)
+        manual_btn = HoverPillButton(self._t.t("interr_manual_python"), steps_host)
         manual_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        manual_btn.setStyleSheet(_local_button_style())
+        _local_pill(manual_btn)
         manual_btn.clicked.connect(self._browse_python)
 
         self._setup_progress = QProgressBar(steps_host)
@@ -470,9 +480,9 @@ class _LocalTaggerTab(QWidget):
         self._setup_python_step = python_step
         steps_layout.addWidget(python_step)
 
-        self._start_ready_btn = QPushButton(self._t.t("interr_start_using") + " →", steps_host)
+        self._start_ready_btn = HoverPillButton(self._t.t("interr_start_using") + " →", steps_host)
         self._start_ready_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._start_ready_btn.setStyleSheet(_local_button_style(primary=True))
+        _local_pill(self._start_ready_btn, primary=True)
         self._start_ready_btn.clicked.connect(self._confirm_and_switch)
         self._start_ready_btn.hide()
         ready_step = self._create_local_step(
@@ -583,7 +593,7 @@ class _LocalTaggerTab(QWidget):
         gl.setStyleSheet(f"color: {p['text_body']}; font-size: {_fs('fs_9')};")
         gl.setToolTip(self._t.t("interr_general_tip"))
         row2.addWidget(gl)
-        self._gen_slider = QSlider(Qt.Orientation.Horizontal, toolbar)
+        self._gen_slider = RoundHandleSlider(Qt.Orientation.Horizontal, toolbar)
         self._gen_slider.setMinimumWidth(_dp(90))
         self._gen_slider.setRange(5, 95)
         self._gen_slider.setValue(self._local_general_threshold)
@@ -600,7 +610,7 @@ class _LocalTaggerTab(QWidget):
         cl.setStyleSheet(f"color: {p['text_body']}; font-size: {_fs('fs_9')};")
         cl.setToolTip(self._t.t("interr_character_tip"))
         row2.addWidget(cl)
-        self._char_slider = QSlider(Qt.Orientation.Horizontal, toolbar)
+        self._char_slider = RoundHandleSlider(Qt.Orientation.Horizontal, toolbar)
         self._char_slider.setMinimumWidth(_dp(90))
         self._char_slider.setRange(5, 95)
         self._char_slider.setValue(self._local_character_threshold)
@@ -631,11 +641,11 @@ class _LocalTaggerTab(QWidget):
         self._path_display.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._path_display.setStyleSheet(f"color: {p['text_dim']}; font-size: {_fs('fs_9')};")
         path_row.addWidget(self._path_display, 1)
-        browse_btn = QPushButton("…", path_bar)
+        browse_btn = HoverPillButton("…", path_bar)
         browse_btn.setFixedSize(_dp(26), _dp(26))
         browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         browse_btn.setToolTip(self._t.t("interr_browse_dir_tip"))
-        browse_btn.setStyleSheet(_local_button_style(compact=True))
+        _local_pill(browse_btn, compact=True)
         browse_btn.clicked.connect(self._browse_model_dir)
         path_row.addWidget(browse_btn)
         path_bar.setLayout(path_row)
@@ -659,9 +669,9 @@ class _LocalTaggerTab(QWidget):
         self._drop_zone.setMinimumHeight(_dp(120))
         self._drop_zone.image_selected.connect(self._on_image_selected)
         image_layout.addWidget(self._drop_zone, 1)
-        self._change_image_btn = QPushButton(self._t.t("change_image"), image_col)
+        self._change_image_btn = HoverPillButton(self._t.t("change_image"), image_col)
         self._change_image_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._change_image_btn.setStyleSheet(_local_button_style())
+        _local_pill(self._change_image_btn)
         self._change_image_btn.clicked.connect(self._select_local_image)
         image_layout.addWidget(self._change_image_btn)
         main.addWidget(image_col)
@@ -693,22 +703,22 @@ class _LocalTaggerTab(QWidget):
         self._footer_status = QLabel("", footer)
         self._footer_status.setStyleSheet(f"color: {p['text_dim']}; font-size: {_fs('fs_9')};")
         footer_layout.addWidget(self._footer_status, 1)
-        self._conf_btn = QPushButton(
+        self._conf_btn = HoverPillButton(
             self._t.t("interr_hide_conf") if self._show_conf else self._t.t("interr_show_conf"),
             footer,
         )
         self._conf_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._conf_btn.setStyleSheet(_local_button_style())
+        _local_pill(self._conf_btn)
         self._conf_btn.clicked.connect(self._toggle_confidence)
         footer_layout.addWidget(self._conf_btn)
-        self._copy_btn = QPushButton(self._t.t("copy"), footer)
+        self._copy_btn = HoverPillButton(self._t.t("copy"), footer)
         self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._copy_btn.setStyleSheet(_local_button_style())
+        _local_pill(self._copy_btn)
         self._copy_btn.clicked.connect(self._copy_result)
         footer_layout.addWidget(self._copy_btn)
-        self._send_btn = QPushButton(self._t.t("interrogator_send_to_input") + " →", footer)
+        self._send_btn = HoverPillButton(self._t.t("interrogator_send_to_input") + " →", footer)
         self._send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._send_btn.setStyleSheet(_local_button_style(primary=True))
+        _local_pill(self._send_btn, primary=True)
         self._send_btn.clicked.connect(self._send_result)
         footer_layout.addWidget(self._send_btn)
         layout.addWidget(footer)
@@ -757,15 +767,15 @@ class _LocalTaggerTab(QWidget):
             if isinstance(widget, QLabel):
                 widget.setStyleSheet(
                     f"background: {c['bg0']}; color: {c['fg2']}; border: 1px solid {c['line']}; "
-                    f"border-radius: 2px; padding: {_dp(5)}px {_dp(7)}px; font-size: {_fs('fs_9')};"
+                    f"border-radius: {_rad(RAD_XS)}px; padding: {_dp(5)}px {_dp(7)}px; font-size: {_fs('fs_9')};"
                 )
                 widget.setMinimumHeight(_dp(24))
                 widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
                 body_layout.addWidget(widget)
             elif isinstance(widget, QProgressBar):
                 widget.setStyleSheet(
-                    f"QProgressBar {{ background: {c['bg0']}; border: none; border-radius: 1px; }}"
-                    f"QProgressBar::chunk {{ background: {c['accent_text']}; border-radius: 1px; }}"
+                    f"QProgressBar {{ background: {c['bg0']}; border: none; border-radius: {_rad(RAD_XS)}px; }}"
+                    f"QProgressBar::chunk {{ background: {c['accent_text']}; border-radius: {_rad(RAD_XS)}px; }}"
                 )
                 body_layout.addWidget(widget)
             elif isinstance(widget, QPushButton):
@@ -810,8 +820,7 @@ class _LocalTaggerTab(QWidget):
             f"QSlider::sub-page:horizontal {{ height: 1px; background: {c['fg2']}; margin: 7px 0px; }}"
             f"QSlider::add-page:horizontal {{ height: 1px; background: {c['line2']}; margin: 7px 0px; }}"
             f"QSlider::handle:horizontal {{ width: 10px; height: 10px; margin: -5px 0px; "
-            f"border-radius: 5px; background: {c['fg1']}; border: none; }}"
-            f"QSlider::handle:horizontal:hover {{ background: {c['fg0']}; }}"
+            f"background: transparent; border: none; }}"
         )
         page.setStyleSheet(
             f"QWidget#LocalReadyPage {{ background: {c['bg1']}; }}"
@@ -824,16 +833,12 @@ class _LocalTaggerTab(QWidget):
             f"QWidget#LocalInferFooter {{ background: {c['bg2']}; border-top: 1px solid {c['line']}; }}"
             f"QScrollArea#LocalResultScroll {{ background: {c['bg1']}; border: none; }}"
             f"QWidget#LocalResultContainer {{ background: {c['bg1']}; }}"
-            f"QFrame#LocalSingleDrop {{ background: {c['bg0']}; border: 1.5px dashed {c['dash']}; border-radius: 2px; }}"
-            f"QFrame#LocalSingleDrop:hover {{ border-color: {c['fg3']}; }}"
         )
         self._gen_slider.setStyleSheet(slider_style)
         self._char_slider.setStyleSheet(slider_style)
+        # Dashed drop-pad outline is self-painted (antialiased) in _DropZone.
+        self._drop_zone.set_dashed(True)
         self._drop_zone.apply_theme()
-        self._drop_zone.setStyleSheet(
-            f"QFrame#LocalSingleDrop {{ background: {c['bg0']}; border: 1.5px dashed {c['dash']}; border-radius: 2px; }}"
-            f"QFrame#LocalSingleDrop:hover {{ border-color: {c['fg3']}; }}"
-        )
         self._drop_zone._label.setText(
             self._lt("interrogator_drop_image", "拖入图片或点击选择")
             + "\n"
@@ -895,7 +900,7 @@ class _LocalTaggerTab(QWidget):
         label.setVisible(show)
         label.setStyleSheet(
             f"background: {c['bg2']}; color: {c['hot']}; border: 1px solid {c['line2']}; "
-            f"border-radius: 2px; padding: {_dp(7)}px {_dp(8)}px; font-size: {_fs('fs_9')};"
+            f"border-radius: {_rad(RAD_XS)}px; padding: {_dp(7)}px {_dp(8)}px; font-size: {_fs('fs_9')};"
         )
 
     def _refresh_setup_view(self) -> None:
@@ -1023,7 +1028,7 @@ class _LocalTaggerTab(QWidget):
         c = _local_colors()
         frame = QFrame(parent)
         frame.setStyleSheet(
-            f"background: {c['bg2']}; border: 1px solid {c['line2']}; border-radius: 2px;"
+            f"background: {c['bg2']}; border: 1px solid {c['line2']}; border-radius: {_rad(RAD_XS)}px;"
         )
         layout = QHBoxLayout(frame)
         layout.setContentsMargins(_dp(10), _dp(8), _dp(10), _dp(8))
@@ -1051,7 +1056,7 @@ class _LocalTaggerTab(QWidget):
         head.setContentsMargins(0, 0, 0, 0)
         swatch = QLabel(group)
         swatch.setFixedSize(_dp(6), _dp(6))
-        swatch.setStyleSheet(f"background: {_semantic_category_color(category)}; border-radius: 1px;")
+        swatch.setStyleSheet(f"background: {_semantic_category_color(category)}; border-radius: {_rad(RAD_XS)}px;")
         head.addWidget(swatch)
         name = QLabel(_local_category_label(self._t, category), group)
         name.setStyleSheet(f"color: {c['fg1']}; font-size: {_fs('fs_9')}; font-weight: bold; letter-spacing: 0.08em;")
@@ -1132,12 +1137,13 @@ class _LocalTaggerTab(QWidget):
                 btn.setText(self._t.t("interr_install_done"))
                 btn.setEnabled(False)
                 self._setup_status.setText(self._t.t("interr_deps_installed"))
-                restart_btn = QPushButton(self._t.t("interr_restart"), self)
+                restart_btn = HoverPillButton(self._t.t("interr_restart"), self)
+                restart_btn.set_pill_colors(normal='accent', hover='accent_hover')
                 restart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 p = current_palette()
                 restart_btn.setStyleSheet(
-                    f"background: {p['accent']}; color: {p['accent_text']}; "
-                    f"border: none; border-radius: 4px; padding: 8px 20px; "
+                    f"background: transparent; color: {p['accent_text']}; "
+                    f"border: none; padding: 8px 20px; "
                     f"font-size: {_fs('fs_11')}; font-weight: bold;"
                 )
                 restart_btn.clicked.connect(self._restart_app)
@@ -1497,7 +1503,7 @@ class _LocalTaggerTab(QWidget):
             if cat in self._enabled_categories:
                 btn.setStyleSheet(
                     f"QPushButton {{ background: {p['bg3']}; color: {p['fg0']}; "
-                    f"border: 1px solid {p['line2']}; border-radius: 2px; padding: 0px 8px; "
+                    f"border: 1px solid {p['line2']}; border-radius: {_rad(RAD_XS)}px; padding: 0px 8px; "
                     f"font-size: {_fs('fs_9')}; font-weight: bold; letter-spacing: 0.04em; text-align: left; }}"
                     f"QPushButton:hover {{ color: {p['fg0']}; border-color: {p['fg2']}; }}"
                 )
@@ -1505,7 +1511,7 @@ class _LocalTaggerTab(QWidget):
             else:
                 btn.setStyleSheet(
                     f"QPushButton {{ background: transparent; color: {p['fg3']}; "
-                    f"border: 1px solid transparent; border-radius: 2px; padding: 0px 8px; "
+                    f"border: 1px solid transparent; border-radius: {_rad(RAD_XS)}px; padding: 0px 8px; "
                     f"font-size: {_fs('fs_9')}; font-weight: bold; letter-spacing: 0.04em; text-align: left; }}"
                     f"QPushButton:hover {{ color: {p['fg1']}; border-color: {p['line']}; }}"
                 )
@@ -1557,9 +1563,9 @@ class _LocalTaggerTab(QWidget):
         box_layout.setContentsMargins(_dp(12), _dp(12), _dp(12), _dp(12))
         box_layout.setSpacing(_dp(8))
         box_layout.addWidget(self._make_error_banner(error, box))
-        back_btn = QPushButton(self._t.t("interr_back_to_setup"), box)
+        back_btn = HoverPillButton(self._t.t("interr_back_to_setup"), box)
         back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        back_btn.setStyleSheet(_local_button_style())
+        _local_pill(back_btn)
         back_btn.clicked.connect(lambda: (self._stack.setCurrentIndex(0), self._update_setup_status()))
         box_layout.addWidget(back_btn, 0, Qt.AlignmentFlag.AlignLeft)
         box_layout.addStretch()
@@ -1626,7 +1632,7 @@ class _LocalTaggerTab(QWidget):
             self._conf_btn.setText(self._t.t("interr_hide_conf"))
         else:
             self._conf_btn.setText(self._t.t("interr_show_conf"))
-        self._conf_btn.setStyleSheet(_local_button_style())
+        _local_pill(self._conf_btn)
         self._render_results()
         if not self._populating_settings:
             self.settings_changed.emit()
@@ -1773,6 +1779,37 @@ def _readable_text_for_hex(bg: str) -> str:
     return "#111111" if luminance > 160 else "#ffffff"
 
 
+class _SegmentButton(QPushButton):
+    """Segmented-switch half: the checked/hover fill is self-painted with
+    antialiased corners — QSS radius aliases, and a 9-patch border-width
+    would inflate the fixed 24px height. Colours resolve at paint time."""
+
+    def paintEvent(self, event):
+        c = _llm_colors()
+        bg = None
+        if self.isChecked():
+            bg = c['accent_hover'] if self.underMouse() else c['accent']
+        elif self.underMouse():
+            bg = c['bg3']
+        if bg:
+            painter = QPainter(self)
+            # Squarer than the frame (rad_xs+1): the app language is rounded
+            # SQUARES — a near-capsule inner block reads too round.
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            paint_rounded_surface(painter, self.rect(),
+                                  _rad(RAD_XS) + 1, bg=bg)
+            painter.end()
+        super().paintEvent(event)
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
+
+
 class _InterrogatorModeSwitch(QFrame):
     mode_changed = pyqtSignal(int)
 
@@ -1783,18 +1820,21 @@ class _InterrogatorModeSwitch(QFrame):
         self.setFixedHeight(_dp(26))
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(_dp(1), _dp(1), _dp(1), _dp(1))
+        # 2px inset, not 1: the frame's own 1px border eats the first row, so a
+        # 1px margin would leave the checked segment sitting on the border with
+        # no track showing above or below it.
+        layout.setContentsMargins(_dp(2), _dp(2), _dp(2), _dp(2))
         layout.setSpacing(0)
-        self._local_btn = QPushButton(self)
+        self._local_btn = _SegmentButton(self)
         self._local_btn.setCheckable(True)
         self._local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._local_btn.clicked.connect(lambda: self.mode_changed.emit(0))
-        self._llm_btn = QPushButton(self)
+        self._llm_btn = _SegmentButton(self)
         self._llm_btn.setCheckable(True)
         self._llm_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._llm_btn.clicked.connect(lambda: self.mode_changed.emit(1))
         for btn in (self._local_btn, self._llm_btn):
-            btn.setFixedHeight(_dp(24))
+            btn.setFixedHeight(_dp(22))
             btn.setMinimumWidth(_dp(72))
             btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             layout.addWidget(btn)
@@ -1812,20 +1852,29 @@ class _InterrogatorModeSwitch(QFrame):
         self._llm_btn.setText(self._t.t("interrogator_llm"))
         self.apply_theme()
 
+    def paintEvent(self, event) -> None:
+        # Switch frame self-painted with antialiased rad_sm corners.
+        c = _llm_colors()
+        painter = QPainter(self)
+        paint_rounded_surface(painter, self.rect(), _rad(RAD_SM),
+                              bg=c['bg0'], border=c['line2'])
+        painter.end()
+
     def apply_theme(self) -> None:
         c = _llm_colors()
         self.setStyleSheet(
-            f"QFrame#InterrogatorModeSwitch {{ background: {c['bg0']}; border: 1px solid {c['line2']}; border-radius: 2px; }}"
+            "QFrame#InterrogatorModeSwitch { background: transparent; border: none; }"
         )
         for btn in (self._local_btn, self._llm_btn):
             active = btn.isChecked()
+            # Fills are self-painted in _SegmentButton; QSS only colours text.
             btn.setStyleSheet(
-                f"QPushButton {{ background: {c['accent'] if active else 'transparent'}; "
-                f"color: {c['accent_text'] if active else c['fg2']}; border: none; border-radius: 0px; "
+                f"QPushButton {{ background: transparent; "
+                f"color: {c['accent_text'] if active else c['fg2']}; border: none; "
                 f"padding: 2px 10px; font-size: {_fs('fs_10')}; }}"
-                f"QPushButton:hover {{ background: {c['accent_hover'] if active else c['bg3']}; "
-                f"color: {c['accent_text'] if active else c['fg0']}; }}"
+                f"QPushButton:hover {{ color: {c['accent_text'] if active else c['fg0']}; }}"
             )
+            btn.update()
 
 
 class _LLMTagChip(QPushButton):
@@ -1860,14 +1909,14 @@ class _LLMTagChip(QPushButton):
             fg = _readable_text_for_hex(bg)
             self.setStyleSheet(
                 f"QPushButton {{ background: {bg}; color: {fg}; border: none; "
-                f"border-radius: 2px; padding: 0px {_dp(self._tag_padding)}px; "
+                f"border-radius: {_rad(RAD_XS)}px; padding: 0px {_dp(self._tag_padding)}px; "
                 f"font-size: {_fs('fs_10')}; letter-spacing: 0px; }}"
                 f"QPushButton:hover {{ border: 1px solid {c['line2']}; }}"
             )
         else:
             self.setStyleSheet(
                 f"QPushButton {{ background: transparent; color: {c['fg3']}; "
-                f"border: 1px dashed {c['line2']}; border-radius: 2px; "
+                f"border: 1px dashed {c['line2']}; border-radius: {_rad(RAD_XS)}px; "
                 f"padding: 0px {_dp(self._tag_padding)}px; font-size: {_fs('fs_10')}; font-style: italic; "
                 f"text-decoration: line-through; }}"
                 f"QPushButton:hover {{ color: {c['fg1']}; border-color: {c['fg2']}; }}"
@@ -1906,7 +1955,10 @@ class _LLMThumbButton(QFrame):
         self._remove_btn.clicked.connect(lambda: self.remove_requested.emit(self._index))
         self._active_dot = QLabel(self)
         self._active_dot.setFixedSize(_dp(4), _dp(4))
-        self._active_dot.move(max(0, (self.width() - self._active_dot.width()) // 2), self.height() - _dp(4))
+        # Clear of the frame's own stroke, which is 2px wide while selected —
+        # exactly when this dot is shown.
+        self._active_dot.move(max(0, (self.width() - self._active_dot.width()) // 2),
+                              self.height() - self._active_dot.height() - _dp(2))
         self.apply_theme()
         self.set_selected(False)
 
@@ -1914,24 +1966,34 @@ class _LLMThumbButton(QFrame):
         self._index = index
 
     def set_selected(self, selected: bool) -> None:
-        c = _llm_colors()
-        border = c["fg0"] if selected else c["line2"]
-        width = 2 if selected else 1
-        self.setStyleSheet(
-            f"QFrame {{ background: {c['bg3']}; border: {width}px solid {border}; "
-            f"border-radius: 2px; }}"
-        )
+        self._selected = selected
+        self.setStyleSheet("QFrame { background: transparent; border: none; }")
         self._active_dot.setVisible(selected)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        # Thumb frame self-painted with antialiased rad_sm corners; the
+        # pixmap sits inset so the rounded frame stays visible.
+        c = _llm_colors()
+        painter = QPainter(self)
+        selected = getattr(self, '_selected', False)
+        paint_rounded_surface(
+            painter, self.rect(), _rad(RAD_SM), bg=c['bg3'],
+            border=c['fg0'] if selected else c['line2'],
+            border_w=2.0 if selected else 1.0,
+        )
+        painter.end()
 
     def apply_theme(self) -> None:
         c = _llm_colors()
         self._remove_btn.setStyleSheet(
             f"QPushButton {{ background: {c['bg3']}; color: {c['fg2']}; "
-            f"border: 1px solid {c['line']}; border-radius: 0px; padding: 0px; "
+            f"border: 1px solid {c['line']}; border-radius: {_rad(RAD_XS)}px; padding: 0px; "
             f"font-size: {_fs('fs_8')}; }}"
             f"QPushButton:hover {{ color: {c['hot']}; border-color: {c['hot']}; }}"
         )
         self._active_dot.setStyleSheet(f"background: {c['fg0']}; border-radius: 2px;")
+        self.update()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -2094,7 +2156,7 @@ class _LLMTaggerTab(QWidget):
         self._preset_combo.currentIndexChanged.connect(self._on_preset_selected)
         top.addWidget(self._preset_combo)
 
-        self._edit_btn = QPushButton("✎", self._top_bar)
+        self._edit_btn = HoverPillButton("✎", self._top_bar)
         self._edit_btn.setObjectName("LLMIconButton")
         self._edit_btn.setCheckable(True)
         self._edit_btn.setFixedSize(_dp(26), _dp(26))
@@ -2102,7 +2164,7 @@ class _LLMTaggerTab(QWidget):
         self._edit_btn.clicked.connect(self._toggle_editor)
         top.addWidget(self._edit_btn)
 
-        self._layout_btn = QPushButton("↺", self._top_bar)
+        self._layout_btn = HoverPillButton("↺", self._top_bar)
         self._layout_btn.setObjectName("LLMIconButton")
         self._layout_btn.setFixedSize(_dp(26), _dp(26))
         self._layout_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2112,7 +2174,7 @@ class _LLMTaggerTab(QWidget):
         self._stats_label = QLabel("", self._top_bar)
         top.addWidget(self._stats_label, 1)
 
-        self._start_btn = QPushButton(self._t.t("interrogator_start"), self._top_bar)
+        self._start_btn = HoverPillButton(self._t.t("interrogator_start"), self._top_bar)
         self._start_btn.setObjectName("LLMPrimaryButton")
         self._start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._start_btn.clicked.connect(self._toggle_run)
@@ -2133,14 +2195,14 @@ class _LLMTaggerTab(QWidget):
         self._name_edit.textChanged.connect(self._on_name_edited)
         edit_row.addWidget(self._name_edit, 1)
 
-        self._add_preset_btn = QPushButton("+", self._edit_panel)
+        self._add_preset_btn = HoverPillButton("+", self._edit_panel)
         self._add_preset_btn.setObjectName("LLMIconButton")
         self._add_preset_btn.setFixedSize(_dp(26), _dp(26))
         self._add_preset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._add_preset_btn.clicked.connect(self._add_preset)
         edit_row.addWidget(self._add_preset_btn)
 
-        self._del_preset_btn = QPushButton("×", self._edit_panel)
+        self._del_preset_btn = HoverPillButton("×", self._edit_panel)
         self._del_preset_btn.setObjectName("LLMIconButton")
         self._del_preset_btn.setFixedSize(_dp(26), _dp(26))
         self._del_preset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2156,7 +2218,7 @@ class _LLMTaggerTab(QWidget):
         self._prompt_edit.textChanged.connect(self._on_text_edited)
         edit_layout.addWidget(self._prompt_edit)
 
-        self._api_toggle = QPushButton(self._t.t("llm_tagger_use_separate_api"), self._edit_panel)
+        self._api_toggle = HoverPillButton(self._t.t("llm_tagger_use_separate_api"), self._edit_panel)
         self._api_toggle.setObjectName("LLMToggleButton")
         self._api_toggle.setCheckable(True)
         self._api_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2269,15 +2331,15 @@ class _LLMTaggerTab(QWidget):
         footer_layout = QHBoxLayout(footer)
         footer_layout.setContentsMargins(_dp(12), _dp(8), _dp(12), _dp(8))
         footer_layout.setSpacing(_dp(8))
-        self._copy_current_btn = QPushButton(self._t.t("llm_tagger_copy_current"), footer)
+        self._copy_current_btn = HoverPillButton(self._t.t("llm_tagger_copy_current"), footer)
         self._copy_current_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._copy_current_btn.clicked.connect(self._copy_current)
         footer_layout.addWidget(self._copy_current_btn, 1)
-        self._copy_all_btn = QPushButton(self._t.t("llm_tagger_copy_all"), footer)
+        self._copy_all_btn = HoverPillButton(self._t.t("llm_tagger_copy_all"), footer)
         self._copy_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._copy_all_btn.clicked.connect(self._copy_all)
         footer_layout.addWidget(self._copy_all_btn, 1)
-        self._send_all_btn = QPushButton(self._t.t("llm_tagger_send_all"), footer)
+        self._send_all_btn = HoverPillButton(self._t.t("llm_tagger_send_all"), footer)
         self._send_all_btn.setObjectName("LLMPrimaryButton")
         self._send_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._send_all_btn.clicked.connect(self._send_all)
@@ -2691,6 +2753,12 @@ class _LLMTaggerTab(QWidget):
         )
         self._start_btn.setText(self._t.t("llm_tagger_stop") if self._is_running else self._t.t("llm_tagger_start"))
         self._start_btn.setObjectName("LLMDangerButton" if self._is_running else "LLMPrimaryButton")
+        if self._is_running:
+            self._start_btn.set_pill_colors(normal='bg_surface', hover='hover_bg_strong',
+                                            border='close_hover')
+        else:
+            self._start_btn.set_pill_colors(normal='accent', hover='accent_hover',
+                                            border='accent_hover')
         self._start_btn.style().unpolish(self._start_btn)
         self._start_btn.style().polish(self._start_btn)
 
@@ -2783,16 +2851,16 @@ class _LLMTaggerTab(QWidget):
             thumb.remove_requested.connect(self._remove_image)
             self._thumb_layout.addWidget(thumb)
 
-        add_btn = QPushButton("+", self._thumb_container)
+        add_btn = DashedRectButton("+", self._thumb_container, radius_token=RAD_SM,
+                                   border='line_strong', border_hover='text_muted')
         add_btn.setFixedSize(_dp(thumb_w), _dp(thumb_h))
-        add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         add_btn.setToolTip(self._t.t("llm_tagger_add_images"))
         add_btn.clicked.connect(self._add_images_dialog)
         c = _llm_colors()
         add_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {c['fg3']}; border: 1px dashed {c['dash']}; "
-            f"border-radius: 2px; font-size: {_fs('fs_12')}; padding: 0px; }}"
-            f"QPushButton:hover {{ color: {c['fg1']}; border-color: {c['fg2']}; }}"
+            f"QPushButton {{ background: transparent; color: {c['fg3']}; border: none; "
+            f"font-size: {_fs('fs_12')}; padding: 0px; }}"
+            f"QPushButton:hover {{ color: {c['fg1']}; }}"
         )
         self._thumb_layout.addWidget(add_btn)
         self._thumb_layout.addStretch()
@@ -2892,11 +2960,31 @@ class _LLMTaggerTab(QWidget):
     # ── Theme / i18n ──
 
     def apply_theme(self):
+        from ..qss_surfaces import surface_decl
         c = _llm_colors()
+        r = _rad(RAD_SM)
+        s = r + 1
+        # Inputs and text buttons render their rounded surface via the AA
+        # 9-patch at rad_sm (app-wide control language; QSS radius aliases).
+        # Padding compensates border-width == slice; button height is
+        # preserved exactly (6+1 == slice at 100% scale).
         control = (
-            f"font-size: {_fs('fs_10')}; background: {c['bg0']}; color: {c['fg0']}; "
-            f"border: 1px solid {c['line']}; border-radius: {_dp(3)}px; padding: {_dp(5)}px {_dp(8)}px;"
+            f"font-size: {_fs('fs_10')}; color: {c['fg0']}; "
+            f"{surface_decl(r, c['bg0'], c['line'])} "
+            f"padding: {max(0, _dp(5) + 1 - s)}px {max(0, _dp(8) + 1 - s)}px;"
         )
+        # Button surfaces are self-painted by HoverPillButton — same class as
+        # the workbench copy/edit buttons, so the shape matches exactly. QSS
+        # below only sets text metrics; pill fills are palette keys.
+        for b in (self._edit_btn, self._layout_btn, self._add_preset_btn, self._del_preset_btn):
+            b.set_pill_colors(normal='bg_surface', hover='hover_bg_strong', border='line')
+        for b in (self._copy_current_btn, self._copy_all_btn):
+            b.set_pill_colors(normal='bg_surface', hover='hover_bg_strong', border='line_hover')
+        self._send_all_btn.set_pill_colors(normal='accent', hover='accent_hover',
+                                           border='accent_hover')
+        self._api_toggle.set_pill_colors(normal='bg_surface', hover='hover_bg_strong',
+                                         active='hover_bg_strong', border='line',
+                                         border_active='text_muted')
         self.setStyleSheet(
             f"QWidget#LLMTopBar, QWidget#LLMFooter {{ background: {c['bg2']}; border-top: 1px solid {c['line']}; border-bottom: 1px solid {c['line']}; }}"
             f"QWidget#LLMEditorPanel {{ background: {c['bg2']}; border-top: 1px solid {c['line']}; }}"
@@ -2907,20 +2995,18 @@ class _LLMTaggerTab(QWidget):
             f"QSplitter#LLMWorkbenchSplitter::handle:horizontal:hover {{ background: {c['accent_text']}; }}"
             f"QComboBox, QLineEdit, QTextEdit {{ {control} }}"
             f"QComboBox::drop-down {{ border: none; width: {_dp(18)}px; }}"
-            f"QPushButton {{ font-size: {_fs('fs_10')}; background: transparent; color: {c['fg1']}; "
-            f"border: 1px solid {c['line2']}; border-radius: 0px; padding: {_dp(6)}px {_dp(12)}px; letter-spacing: 0.04em; }}"
-            f"QPushButton:hover {{ background: {c['bg3']}; color: {c['fg0']}; border-color: {c['line2']}; }}"
-            f"QPushButton#LLMPrimaryButton {{ background: {c['accent']}; color: {c['accent_text']}; border-color: {c['accent_hover']}; }}"
-            f"QPushButton#LLMPrimaryButton:hover {{ background: {c['accent_hover']}; color: {c['accent_text']}; border-color: {c['accent_hover']}; }}"
-            f"QPushButton#LLMDangerButton {{ color: {c['hot']}; border-color: {c['hot']}; }}"
-            f"QPushButton#LLMIconButton {{ padding: 0px; }}"
+            f"QPushButton {{ font-size: {_fs('fs_10')}; color: {c['fg1']}; "
+            f"background: transparent; border: none; padding: {_dp(6)}px {_dp(12)}px; letter-spacing: 0.04em; }}"
+            f"QPushButton:hover {{ color: {c['fg0']}; }}"
+            f"QPushButton#LLMPrimaryButton {{ color: {c['accent_text']}; }}"
+            f"QPushButton#LLMDangerButton {{ color: {c['hot']}; }}"
+            f"QPushButton#LLMIconButton {{ padding: {_dp(2)}px {_dp(6)}px; }}"
             f"QPushButton#LLMToggleButton {{ padding: {_dp(4)}px {_dp(8)}px; }}"
-            f"QPushButton#LLMToggleButton:checked {{ color: {c['fg0']}; background: {c['bg3']}; border-color: {c['fg2']}; }}"
-            f"QPushButton#SecondaryButton {{ color: {c['fg1']}; background: transparent; border-color: {c['line2']}; }}"
+            f"QPushButton#LLMToggleButton:checked {{ color: {c['fg0']}; }}"
             f"QScrollArea {{ background: {c['bg1']}; border: none; }}"
             f"QScrollArea#LLMThumbStrip {{ background: {c['bg1']}; border-top: 1px solid {c['line']}; }}"
-            f"QProgressBar {{ background: {c['bg3']}; border: none; border-radius: 1px; }}"
-            f"QProgressBar::chunk {{ background: {c['accent_text']}; border-radius: 1px; }}"
+            f"QProgressBar {{ background: {c['bg3']}; border: none; border-radius: {_rad(RAD_XS)}px; }}"
+            f"QProgressBar::chunk {{ background: {c['accent_text']}; border-radius: {_rad(RAD_XS)}px; }}"
         )
         self._mode_switch.apply_theme()
         self._stats_label.setStyleSheet(f"color: {c['fg2']}; font-size: {_fs('fs_10')};")
@@ -2928,10 +3014,9 @@ class _LLMTaggerTab(QWidget):
         self._error_label.setStyleSheet(f"color: {c['hot']}; font-size: {_fs('fs_10')};")
         self._tag_container.setStyleSheet(f"background: {c['bg1']};")
         self._thumb_container.setStyleSheet(f"background: {c['bg1']};")
+        # Dashed drop-pad outline is self-painted (antialiased) in _DropZone.
+        self._drop_zone.set_dashed(True)
         self._drop_zone.apply_theme()
-        self._drop_zone.setStyleSheet(
-            f"background: {c['bg0']}; border: 1.5px dashed {c['dash']}; border-radius: 4px;"
-        )
         self._drop_zone._label.setStyleSheet(
             f"color: {c['fg2']}; font-size: {_fs('fs_11')}; border: none;"
         )
@@ -2971,6 +3056,10 @@ class _DropZone(QFrame):
         super().__init__(parent)
         self._t = translator
         self._multi = multi
+        self._dashed = False  # set_dashed() switches to a dashed drop-pad outline
+        # Surface (fill + rounded border, solid or dashed) is self-painted with
+        # antialiasing in paintEvent — QSS border-radius corners are not.
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAcceptDrops(True)
         self.setMinimumHeight(_dp(48))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2990,12 +3079,38 @@ class _DropZone(QFrame):
 
         self.apply_theme()
 
+    def set_dashed(self, dashed: bool) -> None:
+        """Render a dashed drop-pad outline instead of a solid border."""
+        self._dashed = bool(dashed)
+        self.update()
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        p = current_palette()
+        hovered = self.underMouse()
+        painter = QPainter(self)
+        paint_rounded_surface(
+            painter, self.rect(), _rad(RAD_SM),
+            bg=p['bg_input'],
+            border=p['text_muted'] if hovered else p['line_strong'],
+            border_w=1.5 if self._dashed else 1.0,
+            dashed=self._dashed,
+        )
+        painter.end()
+
     def apply_theme(self):
         p = current_palette()
-        self.setStyleSheet(
-            f"background: {p['bg_input']}; border: 1px solid {p['line']}; border-radius: 6px;"
-        )
+        # Surface self-painted; QSS only styles the inner hint label.
+        self.setStyleSheet("")
         self._label.setStyleSheet(f"color: {p['text_dim']}; font-size: {_fs('fs_10')}; border: none;")
+        self.update()
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:

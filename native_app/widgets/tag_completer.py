@@ -3,7 +3,7 @@ from __future__ import annotations
 from html import escape
 
 from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QKeyEvent, QTextCursor
+from PyQt6.QtGui import QKeyEvent, QPainter, QTextCursor
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -61,9 +61,10 @@ def _editor_cursor_global_pos(edit: TextEditor) -> QPoint:
     rect = edit.cursorRect(cursor)
     return edit.mapToGlobal(QPoint(rect.x(), rect.bottom() + _dp(4)))
 
+from ..icons import paint_rounded_surface
 from ..tag_dictionary import TagDictionary, TagInfo
 from ..theme import _fs, current_palette
-from ..ui_tokens import _dp
+from ..ui_tokens import RAD_SM, RAD_XS, _dp, _rad
 
 
 _SEMANTIC_COLORS: dict[str, str] = {
@@ -135,6 +136,25 @@ def _highlight_match(text: str, query: str) -> str:
     )
 
 
+class _CatDot(QLabel):
+    """Semantic-category colour dot — the circle is self-painted with
+    antialiasing; a QSS border-radius circle rasterises with stair-stepping.
+    The colour is a category hex (not a palette key); paint_rounded_surface
+    converts it through to_qcolor."""
+
+    def __init__(self, color: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._color = color
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        paint_rounded_surface(
+            painter, self.rect(), (min(self.width(), self.height()) - 1) / 2.0,
+            bg=self._color,
+        )
+        painter.end()
+
+
 class _SectionLabel(QWidget):
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -165,11 +185,11 @@ class _SuggestionRow(QFrame):
         layout.setContentsMargins(_dp(10), _dp(7), _dp(10), _dp(7))
         layout.setSpacing(_dp(10))
 
-        dot = QLabel(self)
+        # Dot circle self-painted (AA) in _CatDot — no QSS border-radius.
+        color = _SEMANTIC_COLORS.get(_semantic_category(info), _SEMANTIC_COLORS["appearance"])
+        dot = _CatDot(color, self)
         dot.setObjectName("AcCatDot")
         dot.setFixedSize(_dp(8), _dp(8))
-        color = _SEMANTIC_COLORS.get(_semantic_category(info), _SEMANTIC_COLORS["appearance"])
-        dot.setStyleSheet(f"QLabel#AcCatDot {{ background: {color}; border-radius: {_dp(4)}px; }}")
         layout.addWidget(dot)
 
         name_wrap = QWidget(self)
@@ -236,13 +256,13 @@ class _SuggestionRow(QFrame):
             shortcut_border = "transparent"
         self.setStyleSheet(
             "QFrame#AcRow { "
-            f"{row_style} border-radius: {_dp(3)}px; }}"
+            f"{row_style} border-radius: {_rad(RAD_XS)}px; }}"
             f"QFrame#AcRow:hover {{ background: {p['hover_bg']}; }}"
             f"QLabel#AcName {{ color: {p['text']}; font-size: {_fs('fs_12')}; }}"
             f"QLabel#AcAlias {{ color: {p['text_label']}; font-size: {_fs('fs_9')}; font-style: italic; }}"
             f"QLabel#AcMeta {{ color: {p['text_label']}; font-size: {_fs('fs_9')}; }}"
             f"QLabel#AcShortcut {{ color: {shortcut_fg}; background: {shortcut_bg}; border: 1px solid {shortcut_border}; "
-            f"border-radius: {_dp(2)}px; padding: 1px {_dp(5)}px; font-size: {_fs('fs_8')}; }}"
+            f"border-radius: {_rad(RAD_XS)}px; padding: 1px {_dp(5)}px; font-size: {_fs('fs_8')}; }}"
         )
 
 
@@ -258,6 +278,10 @@ class TagCompleterPopup(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        # Corners are self-painted (antialiased) in paintEvent — QSS border-radius
+        # is not — so the surface must be translucent to let the rounded corners
+        # show through.
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setObjectName("AcFrame")
 
@@ -338,10 +362,17 @@ class TagCompleterPopup(QWidget):
             TagCompleterPopup._active_popup = None
         super().hideEvent(event)
 
+    def paintEvent(self, event) -> None:
+        p = current_palette()
+        painter = QPainter(self)
+        paint_rounded_surface(
+            painter, self.rect(), _rad(RAD_SM),
+            bg=p['bg_menu'], border=p['line_strong'],
+        )
+
     def apply_theme(self) -> None:
         p = current_palette()
         self.setStyleSheet(
-            f"QWidget#AcFrame {{ background: {p['bg_menu']}; border: 1px solid {p['line_strong']}; border-radius: {_dp(4)}px; }}"
             f"QFrame#AcDrop {{ background: {p['bg_menu']}; border: none; }}"
             f"QFrame#AcFooter {{ background: {p['bg_menu']}; border-top: 1px solid {p['line']}; }}"
             f"QLabel#AcSectionLabel {{ color: {p['text_label']}; font-size: {_fs('fs_8')}; letter-spacing: 1px; }}"
@@ -420,7 +451,7 @@ class TagCompleterPopup(QWidget):
         def kbd(text: str) -> str:
             return (
                 f'<span style="font-size:{_fs("fs_9")};color:{p["text_label"]};background:{p["hover_bg"]};'
-                f'border:1px solid {p["line"]};border-radius:{_dp(2)}px;padding:1px {_dp(5)}px;">'
+                f'border:1px solid {p["line"]};border-radius:{_rad(RAD_XS)}px;padding:1px {_dp(5)}px;">'
                 f"{escape(text)}</span>"
             )
 

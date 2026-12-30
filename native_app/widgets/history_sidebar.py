@@ -18,9 +18,10 @@ from PyQt6.QtWidgets import (
 
 from ..i18n import Translator
 from ..models import HistoryEntry
+from ..qss_surfaces import surface_decl
 from ..storage import AppStorage
 from ..theme import _fs, current_palette
-from ..ui_tokens import _dp
+from ..ui_tokens import RAD_SM, RAD_XS, _dp, _rad
 from .text_context_menu import apply_app_menu_style
 
 
@@ -85,11 +86,18 @@ class _HistoryTextBlock(QWidget):
         )
         self._copy_btn.setStyleSheet(
             f"color: {p['text']}; background: {p['accent']}; border: none; "
-            f"border-radius: {_dp(3)}px; padding: {_dp(3)}px {_dp(10)}px; font-size: {_fs('fs_9')};"
+            f"border-radius: {_rad(RAD_XS)}px; padding: {_dp(3)}px {_dp(10)}px; font-size: {_fs('fs_9')};"
         )
+        # AA 9-patch surface replaces the QSS bg/border/radius trio (aliased
+        # corners). Its border-width is radius+1 and eats the content box, so
+        # padding compensates: new = old _dp(4) padding + old 1px border -
+        # (radius+1), floored at 0. QTextEdit-scoped so the editor's scrollbars
+        # keep their global styling.
+        r = _rad(RAD_SM)
         self._editor.setStyleSheet(
-            f"color: {p['text']}; font-size: {_fs('fs_10')}; background: {p['bg_card']}; "
-            f"border: 1px solid {p['line']}; border-radius: {_dp(4)}px; padding: {_dp(4)}px;"
+            f"QTextEdit {{ color: {p['text']}; font-size: {_fs('fs_10')}; "
+            f"{surface_decl(r, p['bg_card'], p['line'])} "
+            f"padding: {max(0, _dp(4) + 1 - (r + 1))}px; }}"
         )
 
 
@@ -266,7 +274,7 @@ class _HistorySidebarItem(QWidget):
         self._ts_label.setStyleSheet(f"color: {p['text_dim']}; font-size: {_fs('fs_9')};")
         self._model_label.setStyleSheet(
             f"color: {p['accent_text']}; font-size: {_fs('fs_9')}; background: {p['accent']}; "
-            f"border-radius: {_dp(2)}px; padding: 0 {_dp(4)}px;"
+            f"border-radius: {_rad(RAD_XS)}px; padding: 0 {_dp(4)}px;"
         )
         self._preview_label.setStyleSheet(f"color: {p['text']}; font-size: {_fs('fs_9')};")
         if self._input_block is not None:
@@ -278,12 +286,12 @@ class _HistorySidebarItem(QWidget):
         if hasattr(self, "_fill_btn"):
             self._fill_btn.setStyleSheet(
                 f"color: {p['text']}; background: {p['accent']}; border: none; "
-                f"border-radius: {_dp(3)}px; padding: {_dp(3)}px {_dp(10)}px; font-size: {_fs('fs_9')};"
+                f"border-radius: {_rad(RAD_XS)}px; padding: {_dp(3)}px {_dp(10)}px; font-size: {_fs('fs_9')};"
             )
         if hasattr(self, "_restore_btn"):
             self._restore_btn.setStyleSheet(
                 f"color: {p['text_dim']}; background: {p['bg_surface']}; border: 1px solid {p['line']}; "
-                f"border-radius: {_dp(3)}px; padding: {_dp(3)}px {_dp(10)}px; font-size: {_fs('fs_9')};"
+                f"border-radius: {_rad(RAD_XS)}px; padding: {_dp(3)}px {_dp(10)}px; font-size: {_fs('fs_9')};"
             )
 
 

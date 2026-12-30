@@ -1,13 +1,35 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QKeyEvent, QTextCursor
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
+from PyQt6.QtGui import QKeyEvent, QPainter, QTextCursor
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QTextEdit, QVBoxLayout, QWidget
 
 from ..i18n import Translator
+from ..icons import paint_rounded_surface
 from ..models import SEND_MODE_CTRL_ENTER, SEND_MODE_ENTER
 from ..theme import _fs, current_palette
-from ..ui_tokens import CLS_FIELD_LABEL, CLS_INPUT_EDITOR, _dp
+from ..ui_tokens import CLS_FIELD_LABEL, CLS_INPUT_EDITOR, RAD_SM, WB_INSET, _dp, _rad
+from .common import HoverPillButton
+
+
+class _RoundedInputFrame(QWidget):
+    """Workbench input container: fill + border + rounded corners are
+    self-painted with antialiasing (QSS border-radius corners are not). Twin of
+    output_widget._RoundedOutputFrame. The editor sits inside on layout margins
+    that replace its old QSS padding, so it never covers the border."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.focused = False
+
+    def paintEvent(self, event) -> None:
+        pal = current_palette()
+        painter = QPainter(self)
+        paint_rounded_surface(
+            painter, self.rect(), _rad(RAD_SM), bg=pal['bg_input'],
+            border=pal['accent_hover'] if self.focused else pal['line'],
+        )
+        painter.end()
 
 
 class InputWidget(QWidget):
@@ -21,18 +43,28 @@ class InputWidget(QWidget):
         self._tag_dictionary = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        # Side inset matches the workbench output frame (output_widget.py's
+        # _RoundedOutputFrame insets itself by the same 16), so the editor box
+        # and the TAG box line up instead of the editor running edge to edge.
+        root.setContentsMargins(_dp(WB_INSET), 0, _dp(WB_INSET), 0)
         root.setSpacing(0)
 
-        self.editor = QTextEdit(self)
+        self.editor_frame = _RoundedInputFrame(self)
+        frame_layout = QVBoxLayout(self.editor_frame)
+        frame_layout.setContentsMargins(_dp(12), _dp(10), _dp(12), _dp(10))
+        frame_layout.setSpacing(0)
+        self.editor = QTextEdit(self.editor_frame)
         self.editor.setProperty('class', CLS_INPUT_EDITOR)
         self.editor.setObjectName("WorkbenchInputEditor")
-        root.addWidget(self.editor, 1)
+        self.editor.installEventFilter(self)
+        frame_layout.addWidget(self.editor, 1)
+        root.addWidget(self.editor_frame, 1)
 
         self.action_bar = QWidget(self)
         self.action_bar.setObjectName('WorkbenchFooter')
         footer = QHBoxLayout(self.action_bar)
-        footer.setContentsMargins(_dp(16), _dp(10), _dp(16), _dp(12))
+        # Horizontal inset already supplied by root's margins.
+        footer.setContentsMargins(0, _dp(10), 0, _dp(12))
         footer.setSpacing(_dp(8))
 
         self.token_label = QLabel(self.action_bar)
@@ -41,14 +73,23 @@ class InputWidget(QWidget):
         footer.addWidget(self.token_label)
         footer.addStretch(1)
 
-        self.summary_button = QPushButton(self.action_bar)
+        # Surfaces self-painted by HoverPillButton (QSS border-radius corners
+        # alias); the QSS below only colours the glyphs.
+        self.summary_button = HoverPillButton("", self.action_bar)
         self.summary_button.setObjectName('WorkbenchFooterButton')
         self.summary_button.setFixedSize(_dp(30), _dp(28))
+        self.summary_button.set_pill_colors(
+            normal='bg_surface', hover='hover_bg_strong', disabled='disabled_bg',
+            border='line_hover',
+        )
         footer.addWidget(self.summary_button)
 
-        self.send_button = QPushButton(self.action_bar)
+        self.send_button = HoverPillButton("", self.action_bar)
         self.send_button.setObjectName('WorkbenchPrimaryButton')
         self.send_button.setFixedSize(_dp(30), _dp(28))
+        self.send_button.set_pill_colors(
+            normal='accent', hover='accent_hover', border='accent_hover',
+        )
         footer.addWidget(self.send_button)
 
         root.addWidget(self.action_bar, 0)
@@ -159,19 +200,29 @@ class InputWidget(QWidget):
             f"color: {color or p['text_muted']}; font-size: {_fs('fs_12')};"
         )
 
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.editor and event.type() in (
+                QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            # Repaint the self-drawn surface for its focus border.
+            self.editor_frame.focused = event.type() == QEvent.Type.FocusIn
+            self.editor_frame.update()
+        return super().eventFilter(watched, event)
+
     def apply_workbench_style(self) -> None:
         p = current_palette()
         self.setStyleSheet(
-            f"InputWidget {{ background: {p['bg_card_strip']}; }}"
-            f"QTextEdit#WorkbenchInputEditor {{ background: {p['bg_input']}; color: {p['text']}; border: 1px solid {p['line']}; "
-            f"border-radius: {_dp(4)}px; padding: {_dp(10)}px {_dp(12)}px; selection-background-color: {p['selection_bg']}; "
+            # Transparent: the workbench surface below already fills this area,
+            # and an opaque box here would square off its rounded bottom corners.
+            f"InputWidget {{ background: transparent; }}"
+            # Surface self-painted by _RoundedInputFrame; the old padding is now
+            # that frame's layout margins, so the editor itself stays bare.
+            f"QTextEdit#WorkbenchInputEditor {{ background: transparent; border: none; padding: 0px; "
+            f"color: {p['text']}; "
+            f"selection-background-color: {p['selection_bg']}; "
             f"font-size: {_fs('fs_12')}; }}"
-            f"QTextEdit#WorkbenchInputEditor:focus {{ border-color: {p['line_strong']}; }}"
-            f"QWidget#WorkbenchFooter {{ background: {p['bg_card_strip']}; }}"
+            f"QWidget#WorkbenchFooter {{ background: transparent; }}"
             f"QLabel#TokenLabel {{ color: {p['text_muted']}; font-size: {_fs('fs_12')}; }}"
-            f"QPushButton#WorkbenchFooterButton {{ background: {p['bg_surface']}; color: {p['text']}; border: 1px solid {p['line_hover']}; border-radius: {_dp(4)}px; }}"
-            f"QPushButton#WorkbenchFooterButton:hover {{ background: {p['hover_bg_strong']}; }}"
-            f"QPushButton#WorkbenchFooterButton:disabled {{ color: {p['disabled_text']}; background: {p['disabled_bg']}; }}"
-            f"QPushButton#WorkbenchPrimaryButton {{ background: {p['accent']}; color: {p['accent_text']}; border: 1px solid {p['accent_hover']}; border-radius: {_dp(4)}px; }}"
-            f"QPushButton#WorkbenchPrimaryButton:hover {{ background: {p['accent_hover']}; }}"
+            f"QPushButton#WorkbenchFooterButton {{ background: transparent; color: {p['text']}; border: none; }}"
+            f"QPushButton#WorkbenchFooterButton:disabled {{ color: {p['disabled_text']}; }}"
+            f"QPushButton#WorkbenchPrimaryButton {{ background: transparent; color: {p['accent_text']}; border: none; }}"
         )

@@ -17,6 +17,7 @@ from PyQt6.QtCore import (
     QMimeData,
     QModelIndex,
     QPoint,
+    QRectF,
     QSize,
     QTimer,
     QUrl,
@@ -35,7 +36,6 @@ from PyQt6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
-    QSlider,
     QSpinBox,
     QStyle,
     QStyledItemDelegate,
@@ -49,7 +49,9 @@ from ..i18n import Translator
 from ..metadata import MetadataReader, MetadataWriter, ImageMetadata
 from ..metadata.thumb_cache import ThumbCache
 from ..theme import _fs, current_palette, is_theme_light
-from ..ui_tokens import CLS_METADATA_TEXT, _dp
+from ..icons import pin_icon, paint_rounded_surface, rounded_rect_path, to_qcolor
+from ..ui_tokens import CLS_METADATA_TEXT, RAD_MD, RAD_SM, RAD_XS, _dp, _rad
+from .common import HoverPillButton, RoundHandleSlider
 from .collapsible_section import CollapsibleSection
 from .text_context_menu import apply_app_menu_style, install_localized_context_menus
 
@@ -117,6 +119,58 @@ def _p() -> dict[str, str]:
     return current_palette()
 
 
+def _set_pin_icon(btn, size_px: int, *, pinned: bool) -> None:
+    """Give a pin button the flat push-pin glyph in the current palette colour."""
+    p = _p()
+    color = p['accent_text'] if pinned else p['text_muted']
+    btn.setText('')
+    btn.setIcon(pin_icon(size_px, color, pinned=pinned))
+    btn.setIconSize(QSize(size_px, size_px))
+
+
+class _RoundedSurface(QWidget):
+    """A container whose rounded body + border is painted (antialiased) rather
+    than drawn by QSS, which rasterises corners poorly. The widget is translucent
+    so the rounded corners show the parent; sub-control QSS still applies to
+    children via the object-name rules set on this widget.
+
+    An optional title band (band_key/band_h) is merged into this paint: the
+    band's top corners follow the same antialiased arc as the surface (a QSS
+    border-top-radius on the title bar widget would alias), drawn as body fill
+    → top-only band path → border on top (same pattern as widget_card)."""
+
+    def __init__(self, radius: float, bg_key: str, border_key: str, parent=None,
+                 *, band_key: str | None = None, band_h: int = 0):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._radius = radius
+        self._bg_key = bg_key
+        self._border_key = border_key
+        self._band_key = band_key
+        self._band_h = band_h
+
+    def paintEvent(self, event):
+        p = current_palette()
+        painter = QPainter(self)
+        if not self._band_key or self._band_h <= 0:
+            paint_rounded_surface(painter, self.rect(), self._radius,
+                                  bg=p[self._bg_key], border=p[self._border_key])
+            return
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        body = rounded_rect_path(
+            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), self._radius)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(to_qcolor(p[self._bg_key]))
+        painter.drawPath(body)
+        painter.setBrush(to_qcolor(p[self._band_key]))
+        painter.drawPath(rounded_rect_path(
+            QRectF(0.5, 0.5, self.width() - 1.0, float(self._band_h)),
+            self._radius, top_only=True))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(to_qcolor(p[self._border_key]), 1.0))
+        painter.drawPath(body)
+
+
 class _StyledDialog(QWidget):
     """Minimal themed dialog matching the image manager's design language."""
 
@@ -134,19 +188,14 @@ class _StyledDialog(QWidget):
         self._translator = getattr(parent, "_t", None) or getattr(parent, "_translator", None)
         p = _p()
 
-        surface = QWidget(self)
+        surface = _RoundedSurface(float(_rad(RAD_SM)), 'bg', 'line_strong', self)
         surface.setStyleSheet(f"""
-            QWidget#DialogSurface {{
-                background: {p['bg']};
-                border: 1px solid {p['line_strong']};
-                border-radius: 8px;
-            }}
             QLabel {{ color: {p['text']}; background: transparent; }}
             QLineEdit {{
                 background: {p['bg_content']};
                 color: {p['text']};
                 border: 1px solid {p['line']};
-                border-radius: 4px;
+                border-radius: {_rad(RAD_SM)}px;
                 padding: 6px 8px;
                 font-size: {_fs('fs_12')};
                 selection-background-color: {p['accent']};
@@ -156,7 +205,7 @@ class _StyledDialog(QWidget):
                 background: transparent;
                 color: {p['text_muted']};
                 border: 1px solid {p['line']};
-                border-radius: 4px;
+                border-radius: {_rad(RAD_SM)}px;
                 padding: 6px 20px;
                 font-size: {_fs('fs_11')};
             }}
@@ -305,18 +354,13 @@ def _clamp_to_screen(pos: QPoint, size: QSize, margin: int = 4) -> QPoint:
 def _im_qss(p: dict[str, str]) -> str:
     """Generate a self-contained QSS for the image manager window."""
     return f"""
-    /* ── Surface ── */
-    #ImSurface {{
-        background: {p['bg']};
-        border: 1px solid {p['line_strong']};
-        border-radius: 10px;
-    }}
+    /* ── Surface ── (rounded body/border painted in _RoundedSurface.paintEvent) */
 
-    /* ── Title bar ── */
+    /* ── Title bar ── (band + rounded top corners painted into the root
+       _RoundedSurface, antialiased — QSS border-radius is not) */
     #ImTitleBar {{
-        background: {p['bg_titlebar']};
-        border-top-left-radius: 10px;
-        border-top-right-radius: 10px;
+        background: transparent;
+        border: none;
     }}
     #ImTitleLabel {{
         color: {p['text_muted']};
@@ -348,7 +392,7 @@ def _im_qss(p: dict[str, str]) -> str:
         background: transparent;
         color: {p['text_muted']};
         border: 1px solid {p['line']};
-        border-radius: 3px;
+        border-radius: {_rad(RAD_XS)}px;
         padding: 2px 10px;
         font-size: {_fs('fs_10')};
     }}
@@ -377,7 +421,7 @@ def _im_qss(p: dict[str, str]) -> str:
         background: transparent;
         color: {p['text_muted']};
         border: 1px solid {p['line']};
-        border-radius: 3px;
+        border-radius: {_rad(RAD_XS)}px;
         padding: 3px 8px;
         font-size: {_fs('fs_10')};
     }}
@@ -397,7 +441,7 @@ def _im_qss(p: dict[str, str]) -> str:
         background: {p['bg_input']};
         color: {p['text_body']};
         border: 1px solid {p['line']};
-        border-radius: 3px;
+        border-radius: {_rad(RAD_XS)}px;
         padding: 1px 4px;
         font-size: {_fs('fs_11')};
     }}
@@ -407,14 +451,11 @@ def _im_qss(p: dict[str, str]) -> str:
         border-radius: 1px;
     }}
     QSlider::handle:horizontal {{
+        /* Knob self-painted (antialiased circle) in RoundHandleSlider. */
         width: 10px;
         height: 10px;
         margin: -4px 0;
-        background: {p['text_muted']};
-        border-radius: 5px;
-    }}
-    QSlider::handle:horizontal:hover {{
-        background: {p['accent_text']};
+        background: transparent;
     }}
 
     /* ── Scrollbar ── */
@@ -424,7 +465,7 @@ def _im_qss(p: dict[str, str]) -> str:
     }}
     QScrollBar::handle:vertical {{
         background: {p['scrollbar']};
-        border-radius: 3px;
+        border-radius: {_rad(RAD_XS)}px;
         min-height: 30px;
     }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
@@ -435,7 +476,7 @@ def _im_qss(p: dict[str, str]) -> str:
     QTextEdit[class="MetadataText"] {{
         background: {p['bg_input']};
         border: 1px solid {p['line']};
-        border-radius: 4px;
+        border-radius: {_rad(RAD_SM)}px;
         color: {p['text_body']};
         font-size: {_fs('fs_11')};
         padding: 4px 6px;
@@ -608,13 +649,13 @@ class ThumbnailDelegate(QStyledItemDelegate):
 
         # Hover / Selection — subtle rounded rect
         if option.state & QStyle.StateFlag.State_Selected:
-            painter.setPen(QPen(QColor(p['accent_text']), 1))
-            painter.setBrush(QColor(p['accent']))
-            painter.drawRoundedRect(r.adjusted(2, 2, -2, -2), 6, 6)
+            painter.setPen(QPen(to_qcolor(p['accent_text']), 1))
+            painter.setBrush(to_qcolor(p['accent']))
+            painter.drawRoundedRect(r.adjusted(2, 2, -2, -2), _rad(RAD_SM), _rad(RAD_SM))
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(p['hover_bg']))
-            painter.drawRoundedRect(r.adjusted(2, 2, -2, -2), 6, 6)
+            painter.setBrush(to_qcolor(p['hover_bg']))
+            painter.drawRoundedRect(r.adjusted(2, 2, -2, -2), _rad(RAD_SM), _rad(RAD_SM))
 
         tr = r.adjusted(6, 6, -6, -22)
 
@@ -623,8 +664,8 @@ class ThumbnailDelegate(QStyledItemDelegate):
             cx, cy = tr.center().x(), tr.center().y()
             fw, fh = min(tr.width(), 60), min(tr.height(), 48)
             fx, fy = cx - fw // 2, cy - fh // 2
-            painter.setPen(QPen(QColor(p['text_dim']), 1.5))
-            painter.setBrush(QColor(p['hover_bg']))
+            painter.setPen(QPen(to_qcolor(p['text_dim']), 1.5))
+            painter.setBrush(to_qcolor(p['hover_bg']))
             # Tab
             painter.drawRoundedRect(fx, fy, fw // 3, fh // 6, 2, 2)
             # Body
@@ -651,9 +692,9 @@ class ThumbnailDelegate(QStyledItemDelegate):
                 if path in self._cut:
                     painter.setOpacity(1.0)
             elif path:
-                painter.setPen(QPen(QColor(p['line_strong']), 1, Qt.PenStyle.DotLine))
+                painter.setPen(QPen(to_qcolor(p['line_strong']), 1, Qt.PenStyle.DotLine))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(tr.adjusted(8, 8, -8, -8), 4, 4)
+                painter.drawRoundedRect(tr.adjusted(8, 8, -8, -8), _rad(RAD_SM), _rad(RAD_SM))
 
         # Like badge — minimal circle
         if path and path in self._likes:
@@ -719,7 +760,7 @@ class LightboxOverlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         pal = _p()
         # Deep backdrop
-        backdrop = QColor(pal.get('bg_backdrop', pal['bg']))
+        backdrop = to_qcolor(pal.get('bg_backdrop', pal['bg']))
         backdrop.setAlpha(230 if not is_theme_light() else 218)
         painter.fillRect(self.rect(), backdrop)
         if self._pm and not self._pm.isNull():
@@ -848,10 +889,11 @@ class DetailPanel(QWidget):
         drag_hint.setCursor(Qt.CursorShape.OpenHandCursor)
         top_row.addWidget(drag_hint)
         top_row.addStretch()
-        self._float_pin_btn = QPushButton("📌", self)
+        self._float_pin_btn = QPushButton(self)
         self._float_pin_btn.setFixedSize(_dp(20), _dp(20))
         self._float_pin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._float_pin_btn.setStyleSheet(f"background: transparent; border: none; color: {_p()['text_dim']}; font-size: {_fs('fs_11')};")
+        _set_pin_icon(self._float_pin_btn, _dp(12), pinned=bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
         self._float_pin_btn.clicked.connect(self._toggle_float_pin)
         top_row.addWidget(self._float_pin_btn)
         root.addLayout(top_row)
@@ -918,17 +960,21 @@ class DetailPanel(QWidget):
         root.addWidget(sep2)
         root.addSpacing(_dp(10))
 
-        # Actions — spaced, light, restrained
+        # Actions — spaced, light, restrained. The pill border is self-painted
+        # (AA) by HoverPillButton; QSS keeps only text styling (removed 1px
+        # border compensated with +1 padding so the box metrics are unchanged).
         row = QHBoxLayout()
         row.setSpacing(_dp(6))
         btn_style = (
-            f"background: transparent; border: 1px solid {p['line']}; "
-            f"border-radius: 4px; color: {p['text_muted']}; font-size: {_fs('fs_10')}; "
-            f"padding: 4px 8px; letter-spacing: 0.5px;"
+            f"background: transparent; border: none; "
+            f"color: {p['text_muted']}; font-size: {_fs('fs_10')}; "
+            f"padding: 5px 9px; letter-spacing: 0.5px;"
         )
         for key, slot in [("copy", self._copy), ("im_copy_lora", self._copy_lora),
                           ("metadata_send_to_input", self._send), ("metadata_use_as_example", self._example)]:
-            btn = QPushButton(translator.t(key), self)
+            btn = HoverPillButton(translator.t(key), self)
+            btn.set_pill_colors(normal=None, hover=None,
+                                border='line', border_hover='line')
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(btn_style)
             btn.clicked.connect(slot)
@@ -946,13 +992,13 @@ class DetailPanel(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         pal = _p()
         path = QPainterPath()
-        path.addRoundedRect(self.rect().toRectF().adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        path.addRoundedRect(self.rect().toRectF().adjusted(0.5, 0.5, -0.5, -0.5), _rad(RAD_MD), _rad(RAD_MD))
         # Semi-transparent background
         bg = QColor(pal['bg_surface'])
         bg.setAlpha(240)
         p.fillPath(path, bg)
         # Subtle border
-        p.setPen(QPen(QColor(pal['line_strong']), 0.5))
+        p.setPen(QPen(to_qcolor(pal['line_strong']), 0.5))
         p.drawPath(path)
         p.end()
 
@@ -1030,10 +1076,11 @@ class DetailPanel(QWidget):
             QWidget.show(self)
         p = _p()
         self._float_pin_btn.setStyleSheet(
-            f"background: {p['accent']}; border: none; border-radius: 3px; color: {p['accent_text']}; font-size: {_fs('fs_11')};"
+            f"background: {p['accent']}; border: none; border-radius: {_rad(RAD_XS)}px; color: {p['accent_text']}; font-size: {_fs('fs_11')};"
             if not on_top else
             f"background: transparent; border: none; color: {p['text_dim']}; font-size: {_fs('fs_11')};"
         )
+        _set_pin_icon(self._float_pin_btn, _dp(12), pinned=not on_top)
 
     def show_image(self, path: str):
         self._path = path
@@ -1172,8 +1219,10 @@ class ImageManagerWindow(QWidget):
         p = _p()
         self.setStyleSheet(_im_qss(p))
 
-        # Surface
-        self._surface = QWidget(self)
+        # Surface — rounded body/border AND the title-bar band (top corners)
+        # are self-painted (see _RoundedSurface); QSS only styles sub-controls.
+        self._surface = _RoundedSurface(float(_rad(RAD_MD)), 'bg', 'line_strong', self,
+                                        band_key='bg_titlebar', band_h=_dp(38))
         self._surface.setObjectName("ImSurface")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(_dp(4), _dp(4), _dp(4), _dp(4))
@@ -1221,11 +1270,12 @@ class ImageManagerWindow(QWidget):
         self._status.setObjectName("ImDetailInfo")
         tbl.addWidget(self._status)
 
-        self._pin_btn = QPushButton("📌", tb)
+        self._pin_btn = QPushButton(tb)
         self._pin_btn.setObjectName("ImTitleBtn")
         self._pin_btn.setFixedSize(_dp(30), _dp(26))
         self._pin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._pin_btn.clicked.connect(lambda: self._toggle_pin())
+        _set_pin_icon(self._pin_btn, _dp(15), pinned=bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
         tbl.addWidget(self._pin_btn)
 
         for text, slot in [("—", self._minimize), ("✕", self.close)]:
@@ -1363,7 +1413,7 @@ class ImageManagerWindow(QWidget):
         self._buf_spin = spin
         items.append(("im_buffer_size", spin))
 
-        slider = QSlider(Qt.Orientation.Horizontal, parent)
+        slider = RoundHandleSlider(Qt.Orientation.Horizontal, parent)
         slider.setRange(96, 256)
         slider.setValue(self._ts)
         slider.setFixedWidth(_dp(100))
@@ -1405,6 +1455,8 @@ class ImageManagerWindow(QWidget):
     def apply_theme(self):
         """Re-apply theme colors. Call after main window theme switch."""
         self.setStyleSheet(_im_qss(_p()))
+        if hasattr(self, '_pin_btn'):
+            _set_pin_icon(self._pin_btn, _dp(15), pinned=bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
 
     def show(self):
         self.apply_theme()
@@ -1499,7 +1551,7 @@ class ImageManagerWindow(QWidget):
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self)
-        line = QColor(_p()['line'])
+        line = to_qcolor(_p()['line'])
         line.setAlpha(90)
         painter.setPen(QPen(line, max(1, _dp(1))))
         painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
@@ -1517,6 +1569,7 @@ class ImageManagerWindow(QWidget):
             if not pinned else
             f"background: transparent; color: {p['text_dim']}; border: none; font-size: {_fs('fs_13')};"
         )
+        _set_pin_icon(self._pin_btn, _dp(15), pinned=not pinned)
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.MouseButtonPress:

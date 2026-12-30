@@ -127,16 +127,16 @@ QWidget {{
     background: transparent;
 }}
 
+/* Shell surfaces (window body, title bar, content area) self-paint their
+   fills and rounded corners with antialiasing — QSS border-radius corners
+   are not antialiased. See WindowSurface/_TitleBarSurface/_ContentHostSurface. */
 #WindowSurface {{
-    background: {bg};
-    border: 1px solid {line};
-    border-radius: 12px;
+    background: transparent;
+    border: none;
 }}
 
 #ContentHost {{
-    background: {bg_content};
-    border-bottom-left-radius: 12px;
-    border-bottom-right-radius: 12px;
+    background: transparent;
 }}
 
 #Workspace {{
@@ -161,8 +161,8 @@ QWidget {{
     color: {text_dim};
     border: 1px solid {line};
     border-right: none;
-    border-top-left-radius: 6px;
-    border-bottom-left-radius: 6px;
+    border-top-left-radius: {rad_sm};
+    border-bottom-left-radius: {rad_sm};
     border-top-right-radius: 0px;
     border-bottom-right-radius: 0px;
     font-size: {fs_9};
@@ -178,8 +178,8 @@ QWidget {{
     color: {text_dim};
     border: 1px solid {line_strong};
     border-left: none;
-    border-top-right-radius: 4px;
-    border-bottom-right-radius: 4px;
+    border-top-right-radius: {rad_sm};
+    border-bottom-right-radius: {rad_sm};
     border-top-left-radius: 0px;
     border-bottom-left-radius: 0px;
     font-size: {fs_9};
@@ -192,10 +192,7 @@ QWidget {{
 }}
 
 #TitleBar {{
-    background: {bg_titlebar};
-    border-top-left-radius: 12px;
-    border-top-right-radius: 12px;
-    border-bottom: 1px solid {line};
+    background: transparent;
 }}
 
 /* ── Title Bar & Dock Buttons ── */
@@ -207,10 +204,11 @@ QPushButton[class="DockItemButton"],
     font-weight: 500;
 }}
 
+/* Titlebar button hover/active pills are self-painted (antialiased) in
+   HoverPillButton; QSS keeps them transparent and only sets glyph colour. */
 QPushButton#TitleBarButton {{
     background: transparent;
     border: none;
-    border-radius: 4px;
     color: {text_dim};
     font-size: {fs_12};
     min-width: 26px;
@@ -220,31 +218,28 @@ QPushButton#TitleBarButton {{
 }}
 
 QPushButton#TitleBarButton:hover {{
-    background: {hover_bg_strong};
     color: {text_muted};
 }}
 
 QPushButton#TitleBarButton[active="true"] {{
-    background: {accent};
     color: {accent_text};
 }}
 
 QPushButton#CloseButton:hover {{
-    background: {close_hover};
     color: {selection_text};
 }}
 
 /* ── Dock Panel ── */
 #DockPanel {{
-    background: {bg_dock};
-    border: 1px solid {line};
-    border-radius: 10px;
+    /* body + border self-painted (antialiased) in DockPanel.paintEvent */
+    background: transparent;
+    border: none;
 }}
 
 QPushButton#DockToggle {{
+    /* Hover pill self-painted (antialiased) in HoverPillButton. */
     background: transparent;
     border: none;
-    border-radius: 4px;
     color: {text_dim};
     font-size: {fs_12};
     min-width: 20px;
@@ -253,7 +248,10 @@ QPushButton#DockToggle {{
     max-height: 20px;
 }}
 
-QPushButton#DockToggle:hover,
+QPushButton#DockToggle:hover {{
+    color: {text_muted};
+}}
+
 QPushButton[class="DockItemButton"]:hover {{
     background: {hover_bg_strong};
     color: {text_muted};
@@ -274,7 +272,7 @@ QPushButton[class="DockItemButton"] {{
 #DockEdgeHandle,
 #DockCornerHandle {{
     background: transparent;
-    border-radius: 3px;
+    border-radius: {rad_xs};
 }}
 
 #DockCornerHandle[visualHint="true"] {{
@@ -288,38 +286,30 @@ QPushButton[class="DockItemButton"] {{
 }}
 
 #DockPreview {{
-    background: {dock_preview};
-    border: 1px solid {dock_preview_border};
-    border-radius: 8px;
+    /* Surface self-painted (antialiased) in RoundedPanel. */
+    background: transparent;
+    border: none;
 }}
 
 /* ── Widget Cards ── */
+/* Body, header strip and border are self-painted with antialiasing in
+   WidgetCard.paintEvent (QSS border-radius corners are not antialiased). */
 #WidgetCard {{
-    background: {bg_card};
-    border: 1px solid {line};
-    border-radius: 10px;
-}}
-
-#WidgetCard:hover {{
-    border-color: {line_hover};
+    background: transparent;
+    border: none;
 }}
 
 #WidgetDragStrip {{
-    background: {bg_card_strip};
-    border-top-left-radius: 10px;
-    border-top-right-radius: 10px;
-    border-bottom: 1px solid {line};
+    background: transparent;
+    border: none;
 }}
 
-#WidgetDragStrip:hover {{
-    background: {bg_card_strip_hover};
-}}
-
+/* Grip/resize pill backgrounds are self-painted by HoverPillButton
+   (antialiased) — QSS keeps them transparent and only colours the glyph. */
 QPushButton#WidgetGrip {{
     color: {text_dim};
     border: none;
     background: transparent;
-    border-radius: 8px;
     font-size: {fs_12};
     font-weight: 500;
 }}
@@ -327,14 +317,12 @@ QPushButton#WidgetGrip {{
 QPushButton#WidgetResizeHandle {{
     color: {text_dim};
     border: none;
-    background: {hover_bg};
-    border-radius: 6px;
+    background: transparent;
     font-size: {fs_10};
     font-weight: 500;
 }}
 
 QPushButton#WidgetGrip:hover {{
-    background: {hover_bg_strong};
     color: {text_muted};
 }}
 
@@ -368,7 +356,7 @@ QTextEdit[class="OutputEditor"],
 QTextEdit[class="MetadataText"] {{
     background: {bg_input};
     border: 1px solid {line};
-    border-radius: 6px;
+    border-radius: {rad_sm};
     color: {text_body};
     font-size: {fs_13};
     padding: 6px 8px;
@@ -435,10 +423,9 @@ QAbstractItemView {{
 
 QPushButton#SecondaryIconButton,
 QPushButton#PrimaryIconButton,
-QPushButton#GhostButton,
 QPushButton#SecondaryButton,
 QPushButton#PrimaryButton {{
-    border-radius: 6px;
+    border-radius: {rad_sm};
     min-height: 30px;
     padding: 4px 10px;
 }}
@@ -479,14 +466,13 @@ QPushButton#PrimaryButton:hover {{
 }}
 
 QPushButton#GhostButton {{
-    border: 1px dashed {line_hover};
+    /* Dashed rounded border is self-painted (antialiased) by DashedRectButton;
+       QSS keeps it borderless so the QSS dashed corners don't alias. */
+    border: none;
     background: transparent;
     color: {text_muted};
-}}
-
-QPushButton#GhostButton:hover {{
-    background: {hover_bg};
-    border-color: {line_strong};
+    min-height: 30px;
+    padding: 4px 10px;
 }}
 
 QPushButton#SecondaryButton {{
@@ -510,9 +496,9 @@ QPushButton:disabled {{
 }}
 
 #SettingsPanel {{
-    background: {bg_settings};
-    border: 1px solid {line};
-    border-radius: 12px;
+    /* body + border self-painted (antialiased) in SettingsPanel.paintEvent */
+    background: transparent;
+    border: none;
 }}
 
 #PanelHeader {{
@@ -523,31 +509,21 @@ QPushButton:disabled {{
 }}
 
 /* ── Prompt Entries ── */
+/* Fill, hover border and the expanded header tint are self-painted with
+   antialiasing in PromptEntryWidget.paintEvent; QSS keeps an identically
+   sized transparent box (1px border) so the layout doesn't move. */
 QFrame[class="PromptEntryFrame"] {{
-    background: {bg_prompt};
-    border: 1px solid {line};
-    border-radius: 7px;
-}}
-
-QFrame[class="PromptEntryFrame"]:hover {{
-    border-color: {line_hover};
+    background: transparent;
+    border: 1px solid transparent;
 }}
 
 QWidget[class="PromptEntryHeader"] {{
     background: transparent;
-    border-top-left-radius: 7px;
-    border-top-right-radius: 7px;
-}}
-
-QFrame[class="PromptEntryFrame"][expanded="true"] QWidget[class="PromptEntryHeader"] {{
-    background: {hover_bg};
 }}
 
 QWidget[class="PromptEntryBody"] {{
     background: transparent;
     border-top: 1px solid {line};
-    border-bottom-left-radius: 7px;
-    border-bottom-right-radius: 7px;
 }}
 
 QFrame[class="PromptEntryFrame"] QLineEdit[class="FieldInput"],
@@ -562,21 +538,18 @@ QFrame[class="PromptEntryFrame"] QTextEdit[class="PromptTextEdit"] {{
 }}
 
 /* ── Example Entries ── */
+/* Fill + hover border self-painted (antialiased) in ExampleWidget.paintEvent;
+   QSS keeps the same 1px transparent box so the layout doesn't move. */
 QWidget[class="ExampleFrame"] {{
-    background: {bg_prompt};
-    border: 1px solid {line};
-    border-radius: 6px;
-}}
-
-QWidget[class="ExampleFrame"]:hover {{
-    border-color: {line_hover};
+    background: transparent;
+    border: 1px solid transparent;
 }}
 
 QPushButton[class="PromptDeleteButton"],
 QPushButton[class="ExampleDeleteButton"] {{
+    /* Hover pill self-painted (antialiased) in HoverPillButton. */
     background: transparent;
     border: none;
-    border-radius: 4px;
     color: {text_dim};
 }}
 
@@ -597,7 +570,6 @@ QPushButton[class="ExampleDeleteButton"] {{
 
 QPushButton[class="PromptDeleteButton"]:hover,
 QPushButton[class="ExampleDeleteButton"]:hover {{
-    background: {delete_hover};
     color: white;
 }}
 
@@ -625,16 +597,15 @@ QFrame[class="PromptEntryFrame"][expanded="true"] QLabel[class="PromptExpandIndi
 }}
 
 QPushButton[class="ImageSelectButton"] {{
-    border: 1px dashed {line_hover};
-    border-radius: 6px;
-    background: {bg_input};
+    /* Dashed rounded surface self-painted (antialiased) by DashedRectButton. */
+    border: none;
+    background: transparent;
     color: {text_muted};
     font-size: {fs_12};
     padding: 8px;
 }}
 
 QPushButton[class="ImageSelectButton"]:hover {{
-    border-color: {line_strong};
     color: {text_body};
 }}
 
@@ -662,7 +633,7 @@ QScrollBar:vertical {{
 
 QScrollBar::handle:vertical {{
     background: {scrollbar};
-    border-radius: 2px;
+    border-radius: {rad_xs};
     min-height: 24px;
 }}
 
@@ -673,7 +644,7 @@ QScrollBar:horizontal {{
 
 QScrollBar::handle:horizontal {{
     background: {scrollbar};
-    border-radius: 2px;
+    border-radius: {rad_xs};
     min-width: 24px;
 }}
 
@@ -692,33 +663,34 @@ QScrollBar::sub-page:horizontal {{
 
 QSlider::groove:horizontal {{
     height: 4px;
-    border-radius: 2px;
+    border-radius: {rad_xs};
     background: {slider_groove};
 }}
 
 QSlider::sub-page:horizontal {{
-    border-radius: 2px;
+    border-radius: {rad_xs};
     background: {slider_sub};
 }}
 
 QSlider::handle:horizontal {{
+    /* Knob is a self-painted antialiased circle in RoundHandleSlider; keep the
+       geometry so subControlRect lays it out, but paint nothing here. */
     width: 14px;
     margin: -5px 0;
-    border-radius: 7px;
-    background: {accent_handle};
+    background: transparent;
 }}
 
 /* ── Menus & Tooltips ── */
 QMenu {{
     background: {bg_menu};
     border: 1px solid {line_hover};
-    border-radius: 8px;
+    border-radius: {rad_sm};
     padding: 6px;
 }}
 
 QMenu::item {{
     background: transparent;
-    border-radius: 6px;
+    border-radius: {rad_sm};
     padding: 7px 12px;
     color: {text_body};
 }}
@@ -763,21 +735,6 @@ QToolTip {{
     color: {text_body};
 }}
 
-/* ── Swap Button (floats on splitter handle) ── */
-#SwapButton {{
-    color: {text_dim};
-    background: {bg_surface};
-    border: 1px solid {line};
-    border-radius: 8px;
-    font-size: {fs_10};
-    padding: 0;
-}}
-#SwapButton:hover {{
-    color: {accent_text};
-    border-color: {accent_handle};
-    background: {hover_bg_strong};
-}}
-
 /* ── Main Splitter ── */
 QSplitter::handle:vertical {{
     background: {line};
@@ -790,10 +747,11 @@ QSplitter::handle:vertical:hover {{
 }}
 
 /* ── Popup Panels (shared style for all floating panels) ── */
+/* Panel surface self-painted (antialiased) in RoundedPanel / _RoundedDialog;
+   QSS keeps the same 1px transparent box so the layout doesn't move. */
 #PopupPanel {{
-    background: {bg_surface};
-    border: 1px solid {line_hover};
-    border-radius: 10px;
+    background: transparent;
+    border: 1px solid transparent;
 }}
 
 #PopupPanel QLabel {{
@@ -801,6 +759,7 @@ QSplitter::handle:vertical:hover {{
     font-size: {fs_12};
 }}
 
+/* Close/OK/Cancel pill surfaces self-painted in HoverPillButton. */
 #PopupPanel QPushButton#PopupClose {{
     background: transparent;
     border: none;
@@ -810,50 +769,47 @@ QSplitter::handle:vertical:hover {{
     max-width: 20px;
     min-height: 20px;
     max-height: 20px;
-    border-radius: 4px;
 }}
 
 #PopupPanel QPushButton#PopupClose:hover {{
-    background: {delete_hover};
     color: white;
 }}
 
 #PopupPanel QPushButton#PopupBtn {{
-    background: {hover_bg_strong};
-    border: 1px solid {line};
-    border-radius: 6px;
+    background: transparent;
+    border: none;
     color: {text_muted};
-    padding: 6px 20px;
+    padding: 7px 21px;
     font-size: {fs_12};
 }}
 
 #PopupPanel QPushButton#PopupBtn:hover {{
-    background: {line_hover};
     color: {text_body};
 }}
 
 #PopupPanel QSlider::groove:horizontal {{
     height: 4px;
-    border-radius: 2px;
+    border-radius: {rad_xs};
     background: {slider_groove};
 }}
 
 #PopupPanel QSlider::sub-page:horizontal {{
-    border-radius: 2px;
+    border-radius: {rad_xs};
     background: {slider_sub};
 }}
 
 #PopupPanel QSlider::handle:horizontal {{
+    /* Knob is a self-painted antialiased circle in RoundHandleSlider; keep the
+       geometry so subControlRect lays it out, but paint nothing here. */
     width: 14px;
     margin: -5px 0;
-    border-radius: 7px;
-    background: {accent_handle};
+    background: transparent;
 }}
 
 #PopupPanel QListWidget {{
     background: {bg_input};
     border: 1px solid {line};
-    border-radius: 8px;
+    border-radius: {rad_sm};
     color: {text_body};
     font-size: {fs_13};
     padding: 4px;
@@ -861,7 +817,7 @@ QSplitter::handle:vertical:hover {{
 
 #PopupPanel QListWidget::item {{
     padding: 8px 12px;
-    border-radius: 6px;
+    border-radius: {rad_sm};
     margin: 2px 0;
 }}
 
@@ -876,7 +832,7 @@ QSplitter::handle:vertical:hover {{
 #PopupPanel QSpinBox {{
     background: {bg_input};
     border: 1px solid {line};
-    border-radius: 6px;
+    border-radius: {rad_sm};
     color: {text_body};
     font-size: {fs_13};
     padding: 4px 8px;
@@ -1020,6 +976,13 @@ def generate_qss(theme: str = 'dark', custom_palette: dict[str, str] | None = No
     palette['fs_13'] = f'{bp + 2}px'           # 13px@11 — emphasis
     palette['fs_14'] = f'{bp + 3}px'           # 14px@11 — titles
 
+    # Corner-radius tokens — one "subtle round" scale for the whole QSS.
+    # Plain 'Npx' strings so scale_qss()'s UI-scale regex tracks them like fs_*.
+    palette['rad_none'] = '0px'
+    palette['rad_xs'] = '2px'
+    palette['rad_sm'] = '6px'
+    palette['rad_md'] = '10px'
+
     # 仅覆盖 alpha 以应用用户设置的卡片透明度，RGB 保留插值结果实现平滑过渡
     opacity = max(30, min(100, card_opacity)) / 100.0
     strip_opacity = round(min(1.0, opacity + 0.08), 4)
@@ -1089,6 +1052,127 @@ def scale_qss(qss: str, scale_percent: int) -> str:
         return f"{max(1, round(int(m.group(1)) * factor))}px"
 
     return re.sub(r'(\d+)px', _replace, qss)
+
+
+def control_surfaces_qss(scale_percent: int = 100) -> str:
+    """Appended override rules that re-skin rounded CONTROLS with pre-rendered
+    antialiased 9-patch surfaces (see qss_surfaces.py) — Qt's own QSS
+    border-radius corners are not antialiased.
+
+    Appended AFTER scale_qss() output, so values here are already UI-scaled
+    (scale_qss would otherwise double-scale the px and break the fixed image
+    slice numbers). border-width == slice eats the content box; padding and
+    min-sizes below compensate so control geometry stays as the template laid
+    it out. First wave: Primary/Secondary(+Icon) buttons, the input family and
+    QMenu — the visibly-rounded controls. Ghost stays QSS (dashed border can't
+    9-patch); scrollbars/sliders stay QSS (2px radius, no visible aliasing).
+    """
+    from .qss_surfaces import surface_decl
+
+    p = _current_palette if _current_palette else dict(DARK_PALETTE)
+    f = max(0.5, min(3.0, scale_percent / 100.0))
+
+    def px(n: float) -> int:
+        return max(0, round(n * f))
+
+    r = max(2, round(6 * f))   # control corner radius (rad_sm), UI-scaled
+    s = r + 1                  # 9-patch slice == border-width
+
+    # Button metrics: template gives content min-height 30, padding 4/10,
+    # border 0 — keep the TOTAL box identical under the new s-px border.
+    btn_pad_v = max(0, px(4) - s)
+    btn_pad_h = max(0, px(10) - s)
+    btn_mh = max(0, px(30) - 2 * max(0, s - px(4)))
+    icon_sz = max(8, px(32) - 2 * s)  # fixed 32px icon buttons
+
+    # Inputs: padding 6/8 + 1px border.
+    in_pad_v = max(0, px(6) + px(1) - s)
+    in_pad_h = max(0, px(8) + px(1) - s)
+
+    # Prompt-entry compact fields override the family with padding 4/8 +
+    # min-height 24; once padding alone can no longer absorb the slice, the
+    # rest comes off min-height (same trick as btn_mh above).
+    compact_pad_v = max(0, px(4) + px(1) - s)
+    compact_pad_h = max(0, px(8) + px(1) - s)
+    compact_mh = max(0, px(24) - 2 * max(0, s - (px(4) + px(1))))
+
+    inputs_sel = ', '.join((
+        'QLineEdit[class="FieldInput"]', 'QSpinBox[class="FieldSpin"]',
+        'QComboBox[class="FieldCombo"]', 'QTextEdit[class="FieldInput"]',
+        'QTextEdit[class="PromptTextEdit"]', 'QTextEdit[class="SummaryTextEdit"]',
+        'QTextEdit[class="InputEditor"]', 'QTextEdit[class="ExampleTextEdit"]',
+        'QTextEdit[class="OutputEditor"]', 'QTextEdit[class="MetadataText"]',
+    ))
+    inputs_focus_sel = ', '.join(sel + ':focus' for sel in inputs_sel.split(', '))
+
+    return f"""
+/* ── AA control surfaces (appended overrides; see control_surfaces_qss) ── */
+QPushButton#SecondaryIconButton, QPushButton#SecondaryButton {{
+    {surface_decl(r, p['hover_bg_strong'])}
+}}
+QPushButton#SecondaryIconButton:hover, QPushButton#SecondaryButton:hover {{
+    {surface_decl(r, p['line_hover'])}
+}}
+QPushButton#PrimaryIconButton, QPushButton#PrimaryButton {{
+    {surface_decl(r, p['accent'])}
+}}
+QPushButton#PrimaryIconButton:hover, QPushButton#PrimaryButton:hover {{
+    {surface_decl(r, p['accent_hover'])}
+}}
+QPushButton#SecondaryButton, QPushButton#PrimaryButton {{
+    padding: {btn_pad_v}px {btn_pad_h}px;
+    min-height: {btn_mh}px;
+}}
+QPushButton#SecondaryIconButton, QPushButton#PrimaryIconButton {{
+    padding: 0;
+    min-width: {icon_sz}px; max-width: {icon_sz}px;
+    min-height: {icon_sz}px; max-height: {icon_sz}px;
+}}
+{inputs_sel} {{
+    {surface_decl(r, p['bg_input'], p['line'])}
+    padding: {in_pad_v}px {in_pad_h}px;
+}}
+{inputs_focus_sel} {{
+    {surface_decl(r, p['bg_input'], p['accent_hover'])}
+}}
+QFrame[class="PromptEntryFrame"] QLineEdit[class="FieldInput"],
+QFrame[class="PromptEntryFrame"] QSpinBox[class="FieldSpin"],
+QFrame[class="PromptEntryFrame"] QComboBox[class="FieldCombo"] {{
+    padding: {compact_pad_v}px {compact_pad_h}px;
+    min-height: {compact_mh}px;
+}}
+QMenu {{
+    {surface_decl(r, p['bg_menu'], p['line_hover'])}
+    padding: {max(0, px(6) + px(1) - s)}px;
+}}
+QMenu::item {{
+    {surface_decl(r, 'rgba(0, 0, 0, 0)')}
+    padding: {max(0, px(7) - s)}px {max(0, px(12) - s)}px;
+}}
+QMenu::item:selected {{
+    {surface_decl(r, p['hover_bg_strong'])}
+}}
+#PopupPanel QListWidget {{
+    {surface_decl(r, p['bg_input'], p['line'])}
+    padding: {max(0, px(4) + px(1) - s)}px;
+}}
+#PopupPanel QListWidget::item {{
+    {surface_decl(r, 'rgba(0, 0, 0, 0)')}
+    padding: {max(0, px(8) - s)}px {max(0, px(12) - s)}px;
+    margin: {px(2)}px 0;
+}}
+#PopupPanel QListWidget::item:hover {{
+    {surface_decl(r, p['hover_bg_strong'])}
+}}
+#PopupPanel QListWidget::item:selected {{
+    {surface_decl(r, p['accent'])}
+}}
+#PopupPanel QSpinBox {{
+    {surface_decl(r, p['bg_input'], p['line'])}
+    padding: {max(0, px(4) + px(1) - s)}px {max(0, px(8) + px(1) - s)}px;
+    min-height: {max(0, px(30) + 2 * px(5) - 2 * s)}px;
+}}
+"""
 
 
 # Keep backward compat — APP_QSS is now generated on import (dark default)

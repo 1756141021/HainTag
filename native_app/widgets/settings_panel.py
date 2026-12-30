@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import partial
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -43,11 +44,13 @@ from ..ui_tokens import (
     CLS_FIELD_SPIN,
     CLS_SLIDER_VALUE,
     CLS_SUMMARY_TEXT,
+    RAD_MD,
     SETTINGS_WIDTH,
     _dp,
+    _rad,
 )
 from ..wheel_guard import set_wheel_adjust_enabled
-from .common import ToggleSwitch
+from .common import RoundHandleSlider, RoundedPanel, ToggleSwitch
 
 
 class SettingsPanel(QWidget):
@@ -69,7 +72,7 @@ class SettingsPanel(QWidget):
         self._font_profile = 'default'
         self._custom_font_id = ''
         self.setObjectName('SettingsPanel')
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -307,6 +310,14 @@ class SettingsPanel(QWidget):
         self._tag_dictionary = None
         self.retranslate_ui()
 
+    def paintEvent(self, event) -> None:
+        from ..theme import current_palette
+        from ..icons import paint_rounded_surface
+        p = current_palette()
+        painter = QPainter(self)
+        paint_rounded_surface(painter, self.rect(), float(_rad(RAD_MD)),
+                              bg=p['bg_settings'], border=p['line'])
+
     def set_tag_dictionary(self, dictionary) -> None:
         from .tag_completer import install_completer_recursive
         self._tag_dictionary = dictionary
@@ -338,7 +349,7 @@ class SettingsPanel(QWidget):
         value_label.setProperty('class', CLS_SLIDER_VALUE)
         row.addWidget(value_label)
         self.body_layout.addLayout(row)
-        slider = QSlider(Qt.Orientation.Horizontal, parent)
+        slider = RoundHandleSlider(Qt.Orientation.Horizontal, parent)
         slider.setRange(minimum, maximum)
         slider.setValue(default)
         slider.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -401,9 +412,10 @@ class SettingsPanel(QWidget):
         dlg.setWindowTitle(title)
         dlg.setObjectName('PopupPanel')
         dlg.setFixedWidth(_dp(360))
+        # System-chromed dialog: the OS rounds the window itself, so the client
+        # area needs no QSS radius (whose corners would alias anyway).
         dlg.setStyleSheet(
-            f"QDialog#PopupPanel {{ background: {pal['bg_surface']}; "
-            f"border: 1px solid {pal['line_hover']}; border-radius: 10px; }}"
+            f"QDialog#PopupPanel {{ background: {pal['bg_surface']}; border: none; }}"
         )
 
         layout = QVBoxLayout(dlg)
@@ -427,11 +439,8 @@ class SettingsPanel(QWidget):
         config_boxes: list[tuple[str, QCheckBox]] = []
 
         for group_key, scopes in self._IO_GROUPS:
-            card = QWidget(dlg)
-            card.setStyleSheet(
-                f"background: {pal['bg_input']}; "
-                f"border: 1px solid {pal['line']}; border-radius: 6px;"
-            )
+            # Card surface self-painted (antialiased) by RoundedPanel.
+            card = RoundedPanel(dlg, bg='bg_input', border='line')
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(_dp(10), _dp(8), _dp(10), _dp(8))
             card_layout.setSpacing(_dp(4))
